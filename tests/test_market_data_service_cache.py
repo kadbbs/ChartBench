@@ -96,6 +96,15 @@ class MarketDataServiceCacheTest(unittest.TestCase):
         service._provider_account = lambda provider: {}
         return service, source, indicator
 
+    def test_empty_indicator_selection_skips_computation_without_changing_defaults(self) -> None:
+        service, _source, indicator = self._service()
+        plain = service.get_snapshot(indicator_ids=[])
+        self.assertEqual(plain["indicators"], [])
+        self.assertEqual(indicator.build_count, 0)
+        default = service.get_snapshot()
+        self.assertEqual(len(default["indicators"]), 1)
+        self.assertEqual(indicator.build_count, 1)
+
     def test_snapshot_singleflight_builds_once_for_concurrent_requests(self) -> None:
         service, _source, indicator = self._service()
 

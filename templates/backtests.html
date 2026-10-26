@@ -5,15 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ChartBench 回测研究工作台</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='backtests.css', v=asset_versions.css) }}" />
-  <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+  <script defer src="{{ url_for('static', filename='vendor/lightweight-charts-4.2.3.min.js') }}"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/backtests" aria-label="ChartBench 回测研究台">
-        <span class="brand-mark">CB</span>
+        <span class="brand-mark">C↗</span>
         <span><strong>ChartBench</strong><small>回测研究台</small></span>
       </a>
+      <nav class="research-workspace-nav" aria-label="工作空间"><a href="/">行情终端</a><a href="/backtests" aria-current="page">策略研究</a></nav>
       <div class="topbar-actions">
         <span class="environment-badge"><i></i>研究环境</span>
         <a class="ghost-button" href="/">返回行情图表 <span>↗</span></a>
@@ -21,19 +22,28 @@
     </div>
   </header>
 
+  <a class="skip-link" href="#experiment-builder">跳到实验配置</a>
+  <nav class="research-rail" aria-label="研究导航">
+    <a href="#experiment-builder" title="配置实验"><span>＋</span><small>配置</small></a>
+    <a href="#experiment-history" title="实验任务"><span>≡</span><small>任务</small></a>
+    <a href="#result-section" title="实验结果"><span>▥</span><small>结果</small></a>
+    <span class="rail-bottom">CB / LAB</span>
+  </nav>
   <main class="workspace">
-    <section class="builder-card">
+    <div class="research-intro"><div><div class="eyebrow">STRATEGY RESEARCH / 策略研究</div><h1>把交易想法，变成可验证的证据<span>。</span></h1><p>从信号出发，在同一份数据上比较、复测，找到稳定的参数区域。</p></div><div class="research-stats"><div><span>实验总数</span><strong id="research-total">--</strong></div><div><span>进行中</span><strong id="research-running">--</strong></div><div><span>已完成</span><strong id="research-completed">--</strong></div></div></div>
+    <nav class="research-subnav" aria-label="页面导航"><a href="#experiment-builder">01 <span>配置实验</span></a><a href="#experiment-history">02 <span>任务历史</span></a><a href="#result-section">03 <span>分析结果</span></a><span id="draft-status" role="status">配置将自动保存在此浏览器</span></nav>
+    <section id="experiment-builder" class="builder-card">
       <header class="builder-header">
         <div>
           <div class="eyebrow">NEW EXPERIMENT</div>
-          <h1>设计一次可复现的策略实验</h1>
+          <h2>设计你的下一次实验</h2>
           <p>先提取无风控信号路径，再比较固定移动风控，并研究止损、止盈和同向再入场的稳定参数区域。</p>
         </div>
-        <div class="workflow-steps" aria-label="实验流程">
+        <div class="builder-tools"><button id="restore-profile-button" class="text-button" type="button">重置为 Profile</button><div class="workflow-steps" aria-label="实验流程">
           <span class="is-current"><i>1</i>配置</span>
           <span><i>2</i>运行</span>
           <span><i>3</i>比较</span>
-        </div>
+        </div></div>
       </header>
 
       <div class="builder-body">
@@ -78,10 +88,21 @@
             </div>
 
             <div id="data-estimate" class="estimate-box span-12 muted"><span class="loading-dot"></span>正在检查数据与缓存…</div>
+            <section class="data-preflight span-12" aria-label="研究数据检查">
+              <div class="preflight-heading"><div><strong>研究数据准备</strong><small>同时检查执行周期与策略依赖的高周期，含预热区间</small></div><button id="prepare-data-button" class="text-button" type="button" disabled>单独补齐行情缓存</button></div>
+              <div id="data-readiness" class="data-readiness" aria-live="polite">等待检查…</div>
+              <div id="research-warnings" class="research-warnings" role="status"></div>
+              <details class="effective-details"><summary>查看本次实际配置</summary><div id="effective-config" class="effective-config"></div></details>
+            </section>
             <details class="advanced-panel common-execution-panel span-12">
               <summary><span><strong>资金、成本与缓存</strong><small>路径研究和常规回测共用</small></span><b>展开设置</b></summary>
               <div class="field-grid five compact detail-fields">
                 <label class="field"><span>初始权益（USDT）</span><input id="initial-equity-input" type="number" /></label>
+                <label class="field"><span>单笔固定保证金（USDT）</span><input id="margin-amount-input" type="number" min="1" /></label>
+                <label class="field"><span>杠杆倍数</span><input id="leverage-input" type="number" min="1" step="0.1" /></label>
+                <label class="field"><span>预热 K 线根数</span><input id="warmup-bars-input" type="number" min="1" /></label>
+                <label class="field"><span>滚动窗口根数（未指定日期时）</span><input id="data-length-input" type="number" min="1" /></label>
+                <label class="check-field standard-risk-field"><input id="risk-exits-input" type="checkbox" /><span><strong>启用持仓风控</strong><small>控制止损、保本、移动保护是否生效</small></span></label>
                 <label class="field"><span>手续费率</span><input id="fee-rate-input" type="number" step="0.00001" /></label>
                 <label class="field"><span>滑点率</span><input id="slippage-rate-input" type="number" step="0.00001" /></label>
                 <label class="check-field"><input id="cache-enabled-input" type="checkbox" checked /><span><strong>优先本地缓存</strong><small>缺失区间自动补齐</small></span></label>
@@ -116,6 +137,7 @@
             <label class="field replay-only-field"><span>再入场冷却（5m 根）</span><input id="path-reentry-cooldown-input" type="number" min="0" max="2016" value="0" /></label>
             <label class="check-field replay-only-field"><input id="path-reveal-test-input" type="checkbox" /><span><strong>揭盲最终测试段</strong><small>选参数前保持关闭</small></span></label>
           </div>
+          <div id="baseline-source-note" class="baseline-source-note is-hidden" role="status"></div>
           <div id="percent-trailing-rule-card" class="percent-trailing-rule-card is-hidden">
             <div><span>立即保护</span><strong>开仓价 ± <b id="percent-hard-stop-summary">3%</b></strong><small>多单向下、空单向上</small></div>
             <i>→</i>
@@ -188,14 +210,14 @@
         <div id="combination-estimate" class="combination-box"><span>本次实验</span><strong>1 个组合</strong><small>生成完整报告和图表</small></div>
         <div class="run-action">
           <div><span>提交后将在后台运行</span><small>可以离开页面，任务状态会持续保存</small></div>
-          <button id="run-button" class="primary-button" type="button"><span>开始回测实验</span><b>→</b></button>
+          <button id="run-button" class="primary-button" type="button" disabled><span>开始回测实验</span><b>→</b></button>
         </div>
-      <div id="form-error" class="error-message"></div>
+      <div id="form-error" class="error-message" role="alert"></div>
       </footer>
     </section>
 
     <section class="content-column">
-      <section class="content-card">
+      <section id="experiment-history" class="content-card">
         <div class="card-heading">
           <div><div class="eyebrow">EXPERIMENT HISTORY</div><h2>实验任务</h2><p>查看运行进度，并重新打开历史实验结果。</p></div>
           <div class="history-actions">
@@ -204,6 +226,7 @@
           </div>
         </div>
         <p id="run-history-message" class="history-message" aria-live="polite"></p>
+        <div class="history-filter"><label><span>⌕</span><input id="run-search" type="search" placeholder="搜索实验名称或任务 ID" aria-label="搜索实验" /></label><select id="run-status-filter" aria-label="按任务状态筛选"><option value="all">所有状态</option><option value="active">进行中</option><option value="succeeded">已完成</option><option value="failed">失败 / 已中断</option></select><span id="run-filter-count"></span></div>
         <div id="run-list" class="run-list"><div class="empty-state"><span>↗</span><strong>还没有实验任务</strong><small>完成上方配置后，点击“开始回测实验”。</small></div></div>
       </section>
 
@@ -271,7 +294,7 @@
         </div>
 
         <div id="artifact-section" class="analysis-block is-hidden">
-          <div class="block-heading"><h3>研究数据下载</h3><span>含 5m DKX/Hull/UT/STC/ATR 与因果对齐的已闭合日线指标；LLM JSONL 不含验证和测试段</span></div>
+          <div class="block-heading"><h3>报告与研究数据下载</h3><span>含 5m DKX/Hull/UT/STC/ATR 与因果对齐的已闭合日线指标；LLM JSONL 不含验证和测试段</span></div>
           <div id="artifact-list" class="artifact-list"></div>
         </div>
 
@@ -322,6 +345,6 @@
       <div id="strategy-details-content" class="strategy-details-content"></div>
     </section>
   </div>
-  <script src="{{ url_for('static', filename='backtests.js', v=asset_versions.js) }}"></script>
+  <script defer src="{{ url_for('static', filename='backtests.js', v=asset_versions.js) }}"></script>
 </body>
 </html>

@@ -9,6 +9,9 @@ from tq_app.config_profiles import available_backtest_profiles, load_backtest_pr
 from tq_app.domain import get_strategy_catalog
 from tq_app.indicators import build_indicator_registry
 
+from .application import BacktestApplication
+from .research_data import research_data_status
+
 from .experiments import (
     MAX_EXPERIMENT_COMBINATIONS,
     MAX_PATH_MATRIX_COMBINATIONS,
@@ -16,7 +19,7 @@ from .experiments import (
     BacktestExperimentManager,
     build_experiment_spec,
     build_path_experiment_spec,
-    cache_coverage,
+    validate_path_baseline,
 )
 
 
@@ -77,13 +80,39 @@ def create_backtest_blueprint(
                 if is_path
                 else build_experiment_spec(project_root, payload)
             )
-            coverage = cache_coverage(project_root, payload)
+            resolved = BacktestApplication(project_root).resolve(spec.base_request)
+            if is_path:
+                if resolved.config.duration_seconds != 300 or not resolved.live_config.use_closed_bar or not resolved.live_config.htf_hull_filter_enabled or resolved.strategy.primary_htf_duration_seconds != 86400:
+                    raise ValueError("信号路径研究需要 5m 收线确认及 1D 主趋势过滤，请调整周期或 Profile。")
+            baseline = None
+            if is_path and spec.baseline_run_id:
+                baseline = manager.baseline_metadata(spec.baseline_run_id)
+                validate_path_baseline(project_root, spec, baseline)
+            readiness = None if baseline else research_data_status(project_root, resolved)
+            coverage = readiness["sources"][0] if readiness else {"complete": True, "exists": True, "size_bytes": 0}
+            warnings = []
+            if not is_path and not spec.base_request.risk_exits_enabled and spec.grid:
+                warnings.append("当前风控总开关已关闭，止损、保本和移动保护参数不会生效。")
+            if not spec.base_request.cache_enabled and not baseline:
+                warnings.append("当前未启用缓存，回测将在线下载；单独准备数据会写入缓存。")
             bars = _estimated_bars(spec.base_request.start_time, spec.base_request.end_time, spec.base_request.duration_seconds)
             return jsonify(
                 {
                     "combinations": spec.combination_count if is_path else len(spec.combinations),
                     "estimated_bars": bars,
                     "cache": coverage,
+                    "data_readiness": readiness,
+                    "baseline": baseline,
+                    "effective": readiness["effective"] if readiness else {
+                        "provider": baseline.get("provider"), "symbol": baseline.get("symbol"),
+                        "strategy": baseline.get("signal_strategy"), "duration_seconds": baseline.get("duration_seconds"),
+                        "risk_exits_enabled": False, "warmup_bars": spec.base_request.warmup_bars,
+                        "primary_htf_duration_seconds": baseline.get("primary_htf_duration_seconds", 86400),
+                        "reentry_confirmation_duration_seconds": baseline.get("reentry_confirmation_duration_seconds"),
+                        "margin_amount": resolved.config.margin_amount, "leverage": resolved.config.leverage,
+                        "margin_ratio_per_trade": resolved.config.margin_ratio_per_trade,
+                    },
+                    "warnings": warnings,
                     "execution_class": (
                         "复用已有信号路径，只运行参数重放"
                         if is_path and spec.action != "baseline" and spec.baseline_run_id
@@ -115,6 +144,20 @@ def create_backtest_blueprint(
     @blueprint.get("/api/backtests/runs/<run_id>")
     def get_run(run_id: str) -> Any:
         return _manager_response(lambda: manager.get(run_id))
+
+    @blueprint.post("/api/backtests/prepare-data")
+    def prepare_data() -> Any:
+        try:
+            payload = request.get_json(force=True)
+            payload = {**payload, "workflow": "data_preparation", "grid": {},
+                       "name": f"{str((payload.get('overrides') or {}).get('symbol') or '行情')} 数据准备"}
+            return jsonify(manager.submit(payload)), 202
+        except (ValueError, TypeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+
+    @blueprint.get("/api/backtests/runs/<run_id>/baseline")
+    def get_baseline_metadata(run_id: str) -> Any:
+        return _manager_response(lambda: manager.baseline_metadata(run_id))
 
     @blueprint.get("/api/backtests/runs/<run_id>/request")
     def get_run_request(run_id: str) -> Any:

@@ -164,7 +164,7 @@ def create_app(
         if data_length_raw:
             data_length = int(data_length_raw)
         return {
-            "indicator_ids": indicator_ids or None,
+            "indicator_ids": indicator_ids if "indicators" in request.args else None,
             "indicator_params": indicator_params,
             "symbol": symbol,
             "provider": provider,

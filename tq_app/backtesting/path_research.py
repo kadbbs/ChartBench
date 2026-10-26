@@ -365,6 +365,8 @@ def build_signal_path_dataset(
         "symbol": resolved.config.symbol,
         "duration_seconds": resolved.config.duration_seconds,
         "primary_htf_duration_seconds": resolved.strategy.primary_htf_duration_seconds,
+        "reentry_confirmation_duration_seconds": resolved.strategy.reentry_confirmation_duration_seconds,
+        "warmup_bars": resolved.config.warmup_bars,
         "strategy": resolved.strategy.name,
         "signal_strategy": resolved.strategy.signal_strategy_name,
         "bar_count": len(bars),
@@ -1118,6 +1120,10 @@ def _replay_cache_payload(dataset: SignalPathDataset) -> dict[str, Any]:
 
 def artifact_catalog(run_dir: Path) -> list[dict[str, Any]]:
     labels = {
+        "summary.csv": "常规参数矩阵完整结果",
+        "artifacts/report.json": "完整回测报告 JSON",
+        "artifacts/report_zh.md": "完整中文回测报告",
+        "artifacts/trades.csv": "常规回测逐笔交易",
         "dataset/manifest.json": "数据清单",
         "dataset/episodes.csv": "开平仓 Episode",
         "dataset/signals.csv": "有效信号账本",

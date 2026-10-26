@@ -5,33 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ChartBench Market Chart</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v=asset_versions.styles_css) }}" />
-  <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+  <script defer src="{{ url_for('static', filename='vendor/lightweight-charts-4.2.3.min.js') }}"></script>
 </head>
 <body>
+  <a class="skip-link" href="#chart-workspace">跳到图表</a>
+  <header class="app-header">
+    <a class="app-brand" href="/" aria-label="ChartBench 首页"><span class="brand-mark">C<span>↗</span></span><strong>ChartBench<span class="brand-caption">市场研究终端</span></strong></a>
+    <nav class="workspace-nav" aria-label="工作空间"><a href="/" aria-current="page">行情终端</a>{% if backtest_ui_enabled %}<a href="/backtests">策略研究 <span>↗</span></a>{% endif %}</nav>
+    <span class="header-note"><i></i> MARKET WORKSPACE</span>
+  </header>
   <div class="shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="eyebrow">Market Chart</div>
-        <h1 id="page-title">ChartBench 行情理解面板</h1>
-        <div class="brand-subline">
-          <span id="symbol-name">--</span>
-          <span class="brand-dot">•</span>
-          <span id="duration-name">--</span>
-        </div>
-        {% if backtest_ui_enabled %}
-        <a class="workspace-link" href="/backtests">进入回测研究工作台 →</a>
-        {% endif %}
+        <div class="eyebrow">MARKET EXPLORER</div>
+        <h1 id="page-title">行情工作台</h1>
+        <p class="sidebar-intro">发现市场，跟踪你的交易机会。</p>
       </div>
       <div class="panel">
-        <div class="panel-label">Market</div>
+        <div class="panel-label">市场与合约 <span>01</span></div>
         <div class="control-grid">
           <label class="control-field">
-            <span>Provider</span>
+            <span>行情数据源</span>
             <select id="provider-select"></select>
           </label>
           <label class="control-field">
             <div class="control-label-row">
-              <span>Symbol</span>
+              <span>交易合约</span>
               <span class="symbol-actions">
                 <button id="watchlist-tab-all" class="symbol-mode-btn is-active" type="button">全部</button>
                 <button id="watchlist-tab-favorites" class="symbol-mode-btn" type="button">自选</button>
@@ -41,21 +40,13 @@
             <select id="symbol-select"></select>
           </label>
           <label class="control-field">
-            <span>Timeframe</span>
+            <span>图表周期</span>
             <select id="duration-select"></select>
           </label>
         </div>
-        <div class="market-quote">
-          <div>
-            <span class="quote-label">Last</span>
-            <strong id="last-price" class="quote-price">--</strong>
-          </div>
-          <div class="quote-status">
-            <span class="status-line"><i id="stream-status-dot" class="status-dot"></i><strong id="provider-name">--</strong></span>
-            <span id="last-update">--</span>
-            <span id="stream-status">等待行情</span>
-          </div>
-        </div>
+        <label class="search-field"><span aria-hidden="true">⌕</span><input id="symbol-search" type="search" placeholder="搜索代码或合约名称" aria-label="搜索合约" autocomplete="off" /><kbd>/</kbd></label>
+        <div class="list-heading"><span>合约列表</span><span id="symbol-count">--</span></div>
+        <div id="symbol-list" class="symbol-list" role="group" aria-label="可选合约"></div>
         <details id="contract-detail-card" class="detail-card">
           <summary id="contract-summary">合约详情</summary>
           <div id="provider-hint" class="subhint">--</div>
@@ -77,7 +68,7 @@
               <strong id="detail-price-tick">--</strong>
             </div>
             <div class="detail-item">
-              <span>Symbol</span>
+              <span>交易合约</span>
               <strong id="detail-contract-month">--</strong>
             </div>
             <div class="detail-item">
@@ -91,14 +82,36 @@
         <summary>指标设置</summary>
         <form id="indicator-form" class="indicator-list"></form>
       </details>
-      <div id="error-message" class="error"></div>
+      <div class="sidebar-footer"><span class="footer-dot"></span> 只读行情 · 独立研究空间</div>
     </aside>
-    <main class="main">
+    <main id="chart-workspace" class="main" tabindex="-1">
+      <div class="market-heading">
+        <div class="instrument-heading"><span class="instrument-icon">⌁</span><div><div class="brand-subline"><strong id="symbol-name">--</strong><span id="duration-name">--</span></div><span class="instrument-caption">PRICE ACTION / 实时行情</span></div></div>
+        <div class="market-quote">
+          <div>
+            <span class="quote-label">Last</span>
+            <strong id="last-price" class="quote-price">--</strong>
+          </div>
+          <div class="quote-status">
+            <span class="status-line"><i id="stream-status-dot" class="status-dot"></i><strong id="provider-name">--</strong></span>
+            <span id="last-update">--</span>
+            <span id="stream-status">等待行情</span>
+          </div>
+        </div>
+      </div>
+      <div class="chart-toolbar">
+        <div id="quick-durations" class="quick-durations" role="group" aria-label="快捷周期"></div>
+        <div class="chart-actions"><button id="chart-fit" type="button" title="显示全部数据">适应窗口</button><button id="chart-latest" type="button" title="回到最新 K 线">回到最新 <span>→</span></button><button id="chart-focus" type="button" aria-pressed="false" title="专注图表（F）">⛶ <span>专注</span></button></div>
+      </div>
       <div class="chart-card">
+        <div id="chart-loading" class="chart-loading" role="status"><span class="loading-ring"></span><strong>正在连接市场</strong><span>加载 K 线与指标数据…</span></div>
+        <div id="chart-ohlc" class="chart-ohlc" aria-label="K 线价格"></div>
         <div id="chart-stack" class="chart-stack"></div>
       </div>
+      <footer class="chart-footer"><span><i class="footer-dot"></i> <span id="chart-data-count">等待数据</span></span><span>滚轮缩放 · 拖动平移 · <kbd>F</kbd> 专注 · <kbd>/</kbd> 搜索</span></footer>
+      <div id="error-message" class="error" role="alert"></div>
     </main>
   </div>
-  <script src="{{ url_for('static', filename='app.js', v=asset_versions.app_js) }}"></script>
+  <script defer src="{{ url_for('static', filename='app.js', v=asset_versions.app_js) }}"></script>
 </body>
 </html>

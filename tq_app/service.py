@@ -216,7 +216,7 @@ class MarketDataService:
         effective_range_ticks = range_ticks or self.range_ticks
         effective_brick_length = brick_length or self.brick_length
         effective_data_length = data_length or self.data_length
-        selected = indicator_ids or self.indicators.default_ids()
+        selected = self.indicators.default_ids() if indicator_ids is None else indicator_ids
         all_params = indicator_params or {}
 
         data_source = self._get_data_source(

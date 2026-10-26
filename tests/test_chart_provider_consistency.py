@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from tq_app.service import MarketDataService
@@ -33,6 +34,15 @@ class ChartProviderConsistencyTest(unittest.TestCase):
         self.service._provider_hint = lambda provider: provider
         self.service._provider_account = lambda provider: {}
         self.service._contract_detail = lambda provider, symbol: {}
+
+    def test_snapshot_api_distinguishes_empty_selection_from_default(self) -> None:
+        app = create_app(self.service, PROJECT_ROOT)
+        with patch.object(self.service, "get_snapshot", return_value={}) as snapshot:
+            with app.test_client() as client:
+                self.assertEqual(client.get("/api/snapshot?indicators=").status_code, 200)
+                self.assertEqual(snapshot.call_args.kwargs["indicator_ids"], [])
+                self.assertEqual(client.get("/api/snapshot").status_code, 200)
+                self.assertIsNone(snapshot.call_args.kwargs["indicator_ids"])
 
     def test_missing_provider_inherits_command_line_provider(self) -> None:
         config = self.service.get_config()

@@ -16,6 +16,17 @@ const state = {
   showHiddenRuns: false,
   pendingRunDeletion: null,
   autoExperimentName: "",
+  runsInFlight: false,
+  runsSignature: "",
+  chartObserver: null,
+  resultRequestId: 0,
+  estimateRequestId: 0,
+  estimateAbort: null,
+  estimateValid: false,
+  baselineManifest: null,
+  baselineRequestId: 0,
+  baselineOriginalFields: null,
+  baselineLoading: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -69,6 +80,11 @@ function populateProfile(name) {
   $("strategy-select").value = profileValue(profile, "strategy", "live_decision");
   updateStrategyHint();
   $("initial-equity-input").value = profileValue(profile, "initial_equity", 20000);
+  $("margin-amount-input").value = profileValue(profile, "margin_amount", 1000);
+  $("leverage-input").value = profileValue(profile, "leverage", 10);
+  $("warmup-bars-input").value = profileValue(profile, "warmup_bars", 80);
+  $("data-length-input").value = profileValue(profile, "length", 800);
+  $("risk-exits-input").checked = ["true", "1", "yes", "on"].includes(String(profileValue(profile, "risk_exits_enabled", true)).toLowerCase());
   $("fee-rate-input").value = profileValue(profile, "fee_rate", 0.00023);
   $("slippage-rate-input").value = profileValue(profile, "slippage_rate", 0);
   $("cache-enabled-input").checked = String(profileValue(profile, "cache_enabled", "true")).toLowerCase() !== "false";
@@ -86,8 +102,7 @@ function populateProfile(name) {
   };
   gridInputs().forEach((input) => {
     const key = input.dataset.gridKey;
-    const profileKey = key.startsWith("indicator.") ? null : key;
-    input.value = profileKey ? profileValue(profile, profileKey, "") : defaults[key] ?? "";
+    input.value = profileValue(profile, key, defaults[key] ?? "");
   });
   scheduleEstimate();
 }
@@ -128,6 +143,11 @@ function buildPayload() {
     start_time: $("start-time-input").value.replace("T", " "),
     end_time: $("end-time-input").value.replace("T", " "),
     initial_equity: Number($("initial-equity-input").value),
+    margin_amount: Number($("margin-amount-input").value),
+    leverage: Number($("leverage-input").value),
+    warmup_bars: Number($("warmup-bars-input").value),
+    data_length: Number($("data-length-input").value),
+    risk_exits_enabled: $("risk-exits-input").checked,
     fee_rate: Number($("fee-rate-input").value),
     slippage_rate: Number($("slippage-rate-input").value),
     cache_enabled: $("cache-enabled-input").checked,
@@ -140,7 +160,7 @@ function buildPayload() {
       profile: $("profile-select").value,
       overrides,
       context_bars: Number($("path-context-bars-input").value),
-      baseline_run_id: $("path-baseline-run-select").value || null,
+      baseline_run_id: $("path-action-select").value !== "baseline" ? $("path-baseline-run-select").value || null : null,
       stop_unit: $("path-stop-unit-select").value,
       stop_values: $("path-stop-values-input").value.trim(),
       take_values: $("path-take-values-input").value.trim(),
@@ -186,6 +206,11 @@ function parseAxisInput(value) {
 }
 
 function scheduleEstimate() {
+  state.estimateValid = false;
+  $("run-button").disabled = true;
+  $("prepare-data-button").disabled = true;
+  state.estimateRequestId += 1;
+  state.estimateAbort?.abort();
   clearTimeout(state.estimateTimer);
   const count = combinationCount();
   const action = state.workflow === "signal_path" ? $("path-action-select").value : "standard";
@@ -228,11 +253,9 @@ function applyWorkflow() {
   document.querySelectorAll(".percent-trailing-only-field input").forEach((item) => { item.disabled = !percentTrailingMode; });
   $("percent-trailing-rule-card").classList.toggle("is-hidden", !percentTrailingMode);
   updatePathSemantics(pathAction);
-  if (pathMode && state.profiles.has("btc_5m_signal_path") && $("profile-select").value !== "btc_5m_signal_path") {
-    $("profile-select").value = "btc_5m_signal_path";
-    $("experiment-name").value = "";
-    populateProfile("btc_5m_signal_path");
-  }
+  document.querySelectorAll(".standard-risk-field").forEach((item) => item.classList.toggle("is-hidden", pathMode));
+  if (pathMode) $("duration-select").value = "300";
+  syncBaselineSelection();
   syncAutomaticExperimentName(state.profiles.get($("profile-select").value));
   refreshBaselineOptions();
   scheduleEstimate();
@@ -378,13 +401,22 @@ function closeStrategyDetails() {
 }
 
 async function refreshEstimate() {
+  const requestId = ++state.estimateRequestId;
+  state.estimateAbort?.abort();
+  const controller = new AbortController();
+  state.estimateAbort = controller;
   try {
     const payload = await fetchJson("/api/backtests/estimate", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(buildPayload()),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(buildPayload()), signal: controller.signal,
     });
+    if (requestId !== state.estimateRequestId) return;
+    state.estimateValid = true;
+    $("run-button").disabled = state.baselineLoading;
+    $("prepare-data-button").disabled = Boolean(payload.baseline) || state.baselineLoading;
+    renderDataReadiness(payload);
     const cache = payload.cache;
     const barsLabel = payload.estimated_bars == null ? "滚动数据窗口" : `${formatNumber(payload.estimated_bars, 0)} 根 K 线`;
-    const cacheStatus = cache.complete ? '<span class="ok">缓存完整</span>' : cache.exists ? '<span class="warn">缓存不完整，将自动补齐</span>' : '<span class="warn">没有本地缓存，首次运行需要下载</span>';
+    const cacheStatus = payload.baseline ? '<span class="ok">复用固定信号数据集，无需行情缓存</span>' : cache.complete ? '<span class="ok">缓存完整</span>' : cache.exists ? '<span class="warn">缓存不完整，将自动补齐</span>' : '<span class="warn">没有本地缓存，首次运行需要下载</span>';
     $("data-estimate").innerHTML = `
       <div class="estimate-item"><span>目标数据</span><strong>${escapeHtml(barsLabel)}</strong></div>
       <div class="estimate-item"><span>参数规模</span><strong>${formatNumber(payload.combinations, 0)} 个组合</strong></div>
@@ -393,11 +425,19 @@ async function refreshEstimate() {
     `;
     $("form-error").textContent = "";
   } catch (error) {
+    if (error.name === "AbortError" || requestId !== state.estimateRequestId) return;
+    state.estimateValid = false;
+    $("run-button").disabled = true;
+    $("prepare-data-button").disabled = true;
+    $("data-readiness").textContent = "请先修正配置，再检查或准备数据。";
+    $("effective-config").replaceChildren();
+    $("research-warnings").textContent = error.message;
     $("data-estimate").innerHTML = `<div class="estimate-item"><span>配置检查未通过</span><strong class="warn">${escapeHtml(error.message)}</strong></div>`;
   }
 }
 
 async function submitRun() {
+  if (!state.estimateValid || state.baselineLoading) return;
   const button = $("run-button");
   button.disabled = true;
   const previousLabel = button.innerHTML;
@@ -413,22 +453,46 @@ async function submitRun() {
   } catch (error) {
     $("form-error").textContent = error.message;
   } finally {
-    button.disabled = false;
+    button.disabled = !state.estimateValid;
     button.innerHTML = previousLabel;
   }
 }
 
 async function refreshRuns() {
+  if (state.runsInFlight) return;
+  clearTimeout(state.pollTimer);
+  state.runsInFlight = true;
   try {
     const payload = await fetchJson("/api/backtests/runs?limit=100");
+    const signature = JSON.stringify(payload.runs);
     state.runs = payload.runs;
-    refreshBaselineOptions();
-    renderRuns();
+    if (signature !== state.runsSignature) {
+      state.runsSignature = signature;
+      refreshBaselineOptions();
+      renderRuns();
+      updateResearchStats();
+    }
     const active = state.activeRunId && state.runs.find((item) => item.run_id === state.activeRunId);
     if (active?.status === "succeeded" && state.loadedResultRunId !== active.run_id) await loadResult(active.run_id);
   } catch (error) {
-    $("run-list").innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
+    setHistoryMessage(`刷新失败：${error.message}，稍后自动重试。`, "error");
+  } finally {
+    state.runsInFlight = false;
+    scheduleRunsRefresh();
   }
+}
+
+function scheduleRunsRefresh() {
+  clearTimeout(state.pollTimer);
+  if (document.hidden) return;
+  const busy = state.runs.some((run) => ["queued", "running"].includes(run.status));
+  state.pollTimer = setTimeout(refreshRuns, busy ? 2500 : 15000);
+}
+
+function updateResearchStats() {
+  $("research-total").textContent = state.runs.length;
+  $("research-running").textContent = state.runs.filter((run) => ["queued", "running"].includes(run.status)).length;
+  $("research-completed").textContent = state.runs.filter((run) => run.status === "succeeded").length;
 }
 
 function refreshBaselineOptions() {
@@ -442,7 +506,7 @@ function refreshBaselineOptions() {
   ));
   select.innerHTML = '<option value="">重新生成（不复用）</option>' + baselines.map((run) => `<option value="${escapeHtml(run.run_id)}">${escapeHtml(run.name || run.run_id)} · ${escapeHtml(String(run.created_at || "").slice(0,19))}</option>`).join("");
   if (baselines.some((run) => run.run_id === current)) select.value = current;
-  else if (baselines.length && $("path-action-select").value !== "baseline") select.value = baselines[0].run_id;
+
 }
 
 function renderRuns() {
@@ -452,9 +516,18 @@ function renderRuns() {
   hiddenToggle.innerHTML = state.showHiddenRuns
     ? `<span>◉</span> 收起已隐藏 ${hiddenCount}`
     : `<span>◌</span> 已隐藏 ${hiddenCount}`;
-  const displayedRuns = state.showHiddenRuns
-    ? state.runs
-    : state.runs.filter((run) => !state.hiddenRunIds.has(run.run_id));
+  const query = $("run-search").value.trim().toLowerCase();
+  const status = $("run-status-filter").value;
+  const displayedRuns = state.runs.filter((run) => (
+    (state.showHiddenRuns || !state.hiddenRunIds.has(run.run_id)) &&
+    (!query || `${run.name || ""} ${run.run_id}`.toLowerCase().includes(query)) &&
+    (status === "all" || (status === "active" ? ["queued", "running"].includes(run.status) : status === "failed" ? ["failed", "interrupted"].includes(run.status) : run.status === status))
+  ));
+  $("run-filter-count").textContent = `${displayedRuns.length} / ${state.runs.length} 个实验`;
+  if (!displayedRuns.length && (query || status !== "all")) {
+    $("run-list").innerHTML = '<div class="empty-state"><strong>没有匹配的实验</strong><small>试试其他关键词或任务状态。</small></div>';
+    return;
+  }
   if (!displayedRuns.length) {
     const hiddenHint = hiddenCount
       ? `<small>${hiddenCount} 个任务已在本浏览器隐藏，可点击右上角恢复。</small>`
@@ -471,7 +544,7 @@ function renderRuns() {
         : run.action === "percent_trailing"
           ? "PATH · PERCENT TRAILING"
           : "PATH · DATASET"
-      : "STANDARD BACKTEST";
+      : run.workflow === "data_preparation" ? "DATA · CACHE PREPARATION" : "STANDARD BACKTEST";
     return `
       <article class="run-item ${run.run_id === state.activeRunId ? "is-active" : ""} ${hidden ? "is-history-hidden" : ""}" data-run-id="${escapeHtml(run.run_id)}">
         <button class="run-open-button" type="button" data-run-open="${escapeHtml(run.run_id)}">
@@ -508,15 +581,13 @@ function toggleRunVisibility(runId) {
 }
 
 function clearSelectedRun() {
+  state.resultRequestId += 1;
+  disposePreviewChart();
   state.activeRunId = null;
   state.activeResult = null;
   state.loadedResultRunId = null;
   $("result-section").classList.add("is-hidden");
   $("chart-section").classList.add("is-hidden");
-  if (state.chart) {
-    state.chart.remove();
-    state.chart = null;
-  }
 }
 
 function setHistoryMessage(message, kind = "") {
@@ -526,15 +597,29 @@ function setHistoryMessage(message, kind = "") {
 }
 
 async function selectRun(runId) {
+  if (runId !== state.activeRunId) clearSelectedRun();
   state.activeRunId = runId;
   renderRuns();
   const run = state.runs.find((item) => item.run_id === runId);
-  if (run?.status === "succeeded") await loadResult(runId);
-  else if (run?.error) $("form-error").textContent = run.error;
+  try {
+    if (run?.status === "succeeded") await loadResult(runId);
+    else if (run?.error) setHistoryMessage(run.error, "error");
+  } catch (error) {
+    if (state.activeRunId === runId) setHistoryMessage(`读取结果失败：${error.message}`, "error");
+  }
 }
 
 async function loadResult(runId) {
+  const requestId = ++state.resultRequestId;
   const result = await fetchJson(`/api/backtests/runs/${encodeURIComponent(runId)}/result`);
+  if (requestId !== state.resultRequestId || runId !== state.activeRunId) return;
+  if (!result.artifacts) {
+    try {
+      const files = await fetchJson(`/api/backtests/runs/${encodeURIComponent(runId)}/artifacts`);
+      result.artifacts = files.artifacts || [];
+    } catch { /* Summary remains available if artifact listing fails. */ }
+  }
+  if (requestId !== state.resultRequestId || runId !== state.activeRunId) return;
   state.activeResult = result;
   renderResult(result);
   state.loadedResultRunId = runId;
@@ -542,11 +627,14 @@ async function loadResult(runId) {
   if (result.type === "single") {
     try {
       const chart = await fetchJson(`/api/backtests/runs/${encodeURIComponent(runId)}/chart`);
+      if (requestId !== state.resultRequestId || runId !== state.activeRunId) return;
       renderChart(chart);
-    } catch (_) { $("chart-section").classList.add("is-hidden"); }
+    } catch (_) { if (requestId === state.resultRequestId) $("chart-section").classList.add("is-hidden"); }
   } else {
+    disposePreviewChart();
     $("chart-section").classList.add("is-hidden");
   }
+  if (requestId !== state.resultRequestId) return;
   $("result-section").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -645,6 +733,10 @@ async function confirmRunDeletion() {
 
 function renderResult(result) {
   renderArtifacts(result);
+  if (result.type === "data_preparation") {
+    renderDataPreparationResult(result);
+    return;
+  }
   $("path-comparison-section").classList.add("is-hidden");
   if (["signal_path_baseline", "signal_path_matrix", "signal_path_percent_trailing"].includes(result.type)) {
     renderPathResult(result);
@@ -1215,8 +1307,8 @@ function renderChart(payload) {
   $("chart-section").classList.remove("is-hidden");
   $("chart-note").textContent = `${formatNumber(payload.source_bar_count,0)} 根压缩为 ${formatNumber(payload.preview_bar_count,0)} 根预览`;
   const container = $("backtest-chart");
+  disposePreviewChart();
   container.innerHTML = "";
-  if (state.chart) state.chart.remove();
   state.chart = LightweightCharts.createChart(container, {
     width: container.clientWidth, height: 500, layout: { background: { color: "#090e13" }, textColor: "#7f919f" },
     grid: { vertLines: { color: "rgba(184,205,224,.055)" }, horzLines: { color: "rgba(184,205,224,.055)" } },
@@ -1226,7 +1318,8 @@ function renderChart(payload) {
   candles.setData(payload.candles || []);
   candles.setMarkers((payload.markers || []).sort((a,b) => a.time - b.time));
   state.chart.timeScale().fitContent();
-  new ResizeObserver(() => state.chart?.applyOptions({ width: container.clientWidth })).observe(container);
+  state.chartObserver = new ResizeObserver(() => state.chart?.applyOptions({ width: container.clientWidth }));
+  state.chartObserver.observe(container);
 }
 
 function compactParameters(parameters = {}) {
@@ -1297,10 +1390,12 @@ async function boot() {
     $(id).addEventListener("input", scheduleEstimate);
     $(id).addEventListener("change", scheduleEstimate);
   });
+  $("path-baseline-run-select").addEventListener("change", syncBaselineSelection);
+  $("prepare-data-button").addEventListener("click", submitDataPreparation);
   $("heatmap-metric-select").addEventListener("change", () => {
     if (state.activeResult?.type === "signal_path_matrix") renderPathHeatmap(state.activeResult);
   });
-  ["provider-select","symbol-input","duration-select","start-time-input","end-time-input","strategy-select","initial-equity-input","fee-rate-input","slippage-rate-input","cache-enabled-input"].forEach((id) => $(id).addEventListener("change", scheduleEstimate));
+  ["provider-select","symbol-input","duration-select","start-time-input","end-time-input","strategy-select","initial-equity-input","margin-amount-input","leverage-input","warmup-bars-input","data-length-input","risk-exits-input","fee-rate-input","slippage-rate-input","cache-enabled-input"].forEach((id) => $(id).addEventListener("change", scheduleEstimate));
   $("strategy-select").addEventListener("change", updateStrategyHint);
   $("strategy-details-button").addEventListener("click", openStrategyDetails);
   $("strategy-details-close").addEventListener("click", closeStrategyDetails);
@@ -1341,7 +1436,199 @@ async function boot() {
   populateProfile(recommended);
   applyWorkflow();
   await refreshRuns();
-  state.pollTimer = setInterval(refreshRuns, 2500);
+  setupResearchWorkspace();
 }
 
 boot().catch((error) => { $("form-error").textContent = error.message; });
+
+
+function disposePreviewChart() {
+  state.chartObserver?.disconnect();
+  state.chartObserver = null;
+  state.chart?.remove();
+  state.chart = null;
+}
+
+const DRAFT_STORAGE_KEY = "chartbench.researchDraft.v1";
+function researchFields() {
+  return [...document.querySelectorAll(".builder-body input, .builder-body select")];
+}
+
+function saveResearchDraft() {
+  const fields = {};
+  researchFields().forEach((input) => {
+    const key = input.id || input.dataset.gridKey;
+    if (key) fields[key] = input.type === "checkbox" ? input.checked : input.value;
+  });
+  try {
+    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ version: 1, fields }));
+    $("draft-status").textContent = "草稿已保存 · 仅此浏览器";
+  } catch {
+    $("draft-status").textContent = "浏览器存储不可用";
+  }
+}
+
+function restoreResearchDraft() {
+  try {
+    const draft = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "null");
+    if (draft?.version !== 1 || !state.profiles.has(draft.fields?.["profile-select"])) return;
+    $("profile-select").value = draft.fields["profile-select"];
+    populateProfile($("profile-select").value);
+    $("workflow-select").value = draft.fields["workflow-select"] || "signal_path";
+    $("path-action-select").value = draft.fields["path-action-select"] || "baseline";
+    applyWorkflow();
+    researchFields().forEach((input) => {
+      const key = input.id || input.dataset.gridKey;
+      if (!(key in draft.fields)) return;
+      const value = draft.fields[key];
+      if (input.type === "checkbox") input.checked = Boolean(value);
+      else if (input.tagName !== "SELECT" || [...input.options].some((option) => option.value === String(value))) input.value = value;
+    });
+    updateStrategyHint();
+    syncBaselineSelection();
+    scheduleEstimate();
+    $("draft-status").textContent = "已恢复上次未提交的配置";
+  } catch { /* Ignore unavailable storage or obsolete drafts. */ }
+}
+
+function setupResearchWorkspace() {
+  restoreResearchDraft();
+  let draftTimer;
+  const builder = $("experiment-builder");
+  builder.addEventListener("input", () => { $("draft-status").textContent = "正在保存草稿…"; clearTimeout(draftTimer); draftTimer = setTimeout(saveResearchDraft, 400); });
+  builder.addEventListener("change", saveResearchDraft);
+  $("restore-profile-button").addEventListener("click", () => {
+    populateProfile($("profile-select").value);
+    saveResearchDraft();
+    $("draft-status").textContent = "已重置资金、成本及策略参数";
+  });
+  $("run-search").addEventListener("input", renderRuns);
+  $("run-status-filter").addEventListener("change", renderRuns);
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(state.pollTimer);
+    if (!document.hidden) refreshRuns();
+  });
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      document.querySelectorAll('.research-rail a, .research-subnav a').forEach((link) => {
+        link.classList.toggle("is-active", link.hash === `#${entry.target.id}`);
+      });
+    });
+  }, {rootMargin: "-135px 0px -50% 0px", threshold: 0});
+  ["experiment-builder", "experiment-history", "result-section"].forEach((id) => observer.observe($(id)));
+  window.addEventListener("pagehide", () => {
+    clearTimeout(draftTimer);
+    saveResearchDraft();
+    clearTimeout(state.pollTimer);
+    clearTimeout(state.estimateTimer);
+    state.estimateAbort?.abort();
+    disposePreviewChart();
+  });
+}
+
+
+function readinessTable(readiness) {
+  const sources = readiness?.sources || [];
+  return `<div class="table-wrap"><table><thead><tr><th>行情依赖</th><th>需要的区间（北京时间）</th><th>有效 / 应有 K 线</th><th>缺失 / 中间缺口</th><th>状态</th></tr></thead><tbody>${sources.map((item) => `
+    <tr><td>${escapeHtml(item.label)} · ${strategyDurationLabel(item.duration_seconds)}</td>
+    <td>${escapeHtml(item.requested_start)} → ${escapeHtml(item.requested_end)}</td>
+    <td>${formatNumber(item.available_bars, 0)} / ${formatNumber(item.expected_bars, 0)}</td>
+    <td>${formatNumber(item.missing_bars, 0)} 根 / ${formatNumber(item.gap_count, 0)} 处</td>
+    <td class="${item.complete ? "ok" : "warn"}">${item.error ? escapeHtml(item.error) : item.complete ? "已就绪" : "需要补齐"}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+function renderDataReadiness(payload) {
+  const baseline = payload.baseline;
+  $("data-readiness").innerHTML = baseline
+    ? `<p class="source-summary">正在复用固定基准 <code>${escapeHtml(baseline.dataset_id)}</code>，无需重新下载行情或计算信号。数据范围：${escapeHtml(baseline.first_time_label)} → ${escapeHtml(baseline.last_time_label)}。</p>`
+    : readinessTable(payload.data_readiness);
+  $("research-warnings").textContent = (payload.warnings || []).join(" ");
+  const config = payload.effective || {};
+  const margin = Number(config.margin_ratio_per_trade) > 0
+    ? `权益比例 ${formatNumber(config.margin_ratio_per_trade * 100)}%`
+    : `固定保证金 ${formatNumber(config.margin_amount)} USDT`;
+  const entries = [
+    ["实际信号策略", config.strategy], ["行情来源", `${config.provider} / ${config.symbol}`],
+    ["执行 / 主趋势 / 再入场", [config.duration_seconds, config.primary_htf_duration_seconds, config.reentry_confirmation_duration_seconds].map(strategyDurationLabel).join(" / ")],
+    ["预热", baseline ? "沿用基准样本" : `${config.warmup_bars} 根执行 K 线`],
+    ["持仓风控", state.workflow === "signal_path" ? "基准信号不变，按所选路径规则重放" : config.risk_exits_enabled ? "已启用" : "关闭（仅信号换仓）"],
+    ["仓位模型", `${margin} · ${formatNumber(config.leverage, 1)} 倍杠杆`],
+  ];
+  $("effective-config").innerHTML = entries.map(([key, value]) => `<div><span>${escapeHtml(key)}</span><strong>${escapeHtml(value ?? "--")}</strong></div>`).join("");
+}
+
+async function submitDataPreparation() {
+  if (!state.estimateValid || state.baselineLoading) return;
+  const button = $("prepare-data-button");
+  button.disabled = true;
+  try {
+    const status = await fetchJson("/api/backtests/prepare-data", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(buildPayload()),
+    });
+    state.activeRunId = status.run_id;
+    state.loadedResultRunId = null;
+    await refreshRuns();
+    $("experiment-history").scrollIntoView({behavior: "smooth", block: "start"});
+  } catch (error) { $("research-warnings").textContent = error.message; }
+  finally { button.disabled = !state.estimateValid || Boolean(state.baselineManifest); }
+}
+
+const BASELINE_LOCKED_FIELDS = ["profile-select", "provider-select", "symbol-input", "duration-select", "strategy-select", "start-time-input", "end-time-input", "warmup-bars-input", "data-length-input", "path-context-bars-input"];
+async function syncBaselineSelection() {
+  const requestId = ++state.baselineRequestId;
+  const runId = state.workflow === "signal_path" && $("path-action-select").value !== "baseline" ? $("path-baseline-run-select").value : "";
+  state.baselineManifest = null;
+  state.baselineLoading = Boolean(runId);
+  $("baseline-source-note").classList.toggle("is-hidden", !runId);
+  if (!runId) {
+    if (state.baselineOriginalFields) {
+      Object.entries(state.baselineOriginalFields).forEach(([id, value]) => { $(id).value = value; });
+      state.baselineOriginalFields = null;
+    }
+    BASELINE_LOCKED_FIELDS.forEach((id) => { $(id).disabled = false; });
+    $("restore-profile-button").disabled = false;
+    if (state.workflow === "signal_path") $("duration-select").value = "300";
+    updateStrategyHint();
+    scheduleEstimate();
+    return;
+  }
+  if (!state.baselineOriginalFields) state.baselineOriginalFields = Object.fromEntries(BASELINE_LOCKED_FIELDS.map((id) => [id, $(id).value]));
+  BASELINE_LOCKED_FIELDS.forEach((id) => { $(id).disabled = true; });
+  $("restore-profile-button").disabled = true;
+  $("baseline-source-note").textContent = "正在读取基准数据口径…";
+  $("run-button").disabled = true;
+  try {
+    const source = await fetchJson(`/api/backtests/runs/${encodeURIComponent(runId)}/baseline`);
+    if (requestId !== state.baselineRequestId) return;
+    state.baselineManifest = source;
+    if (source.source_profile && state.profiles.has(source.source_profile)) $("profile-select").value = source.source_profile;
+    $("provider-select").value = source.provider;
+    $("symbol-input").value = source.symbol;
+    $("duration-select").value = String(source.duration_seconds);
+    $("strategy-select").value = source.signal_strategy;
+    $("start-time-input").value = localInputValue(source.first_time_label);
+    $("end-time-input").value = localInputValue(source.last_time_label);
+    $("baseline-source-note").textContent = `固定数据集 ${source.dataset_id} · ${source.provider} / ${source.symbol} · ${source.signal_strategy} · ${source.first_time_label} 至 ${source.last_time_label}。数据与信号字段已锁定，资金、成本及重放规则仍可调整。`;
+    updateStrategyHint();
+    state.baselineLoading = false;
+    scheduleEstimate();
+  } catch (error) {
+    if (requestId !== state.baselineRequestId) return;
+    state.baselineLoading = false;
+    state.estimateValid = false;
+    $("run-button").disabled = true;
+    $("baseline-source-note").textContent = `基准不可用：${error.message}。请选择其他基准或重新生成。`;
+  }
+}
+
+function renderDataPreparationResult(result) {
+  scheduleEstimate();
+  $("result-title").textContent = result.name || "数据准备";
+  $("result-verdict").textContent = "数据已就绪";
+  $("result-verdict").className = "verdict-badge";
+  $("score-explanation").textContent = "仅准备行情缓存，没有计算交易收益。可回到配置区生成基准样本或开始回测。";
+  $("metric-grid").innerHTML = readinessTable(result.data_readiness);
+  $("split-grid").replaceChildren();
+  ["performance-diagnostics-section", "path-comparison-section", "heatmap-section", "result-table-section", "chart-section"].forEach((id) => $(id).classList.add("is-hidden"));
+}

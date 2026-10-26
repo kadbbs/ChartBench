@@ -1,5 +1,7 @@
 const state = {
   config: null,
+  snapshotAbort: null,
+  symbolQuery: "",
   activeProvider: "",
   activeSymbol: "",
   activeDurationSeconds: null,
@@ -266,6 +268,7 @@ class LineBandPrimitive {
   setData(primaryData, secondaryData) {
     this._primaryData = primaryData || [];
     this._secondaryData = secondaryData || [];
+    this._secondaryByTime = new Map(this._secondaryData.filter((point) => typeof point?.value === "number").map((point) => [String(point.time), point.value]));
     this.updateAllViews();
   }
 
@@ -275,11 +278,7 @@ class LineBandPrimitive {
     }
 
     const timeScale = this._chart.timeScale();
-    const secondaryByTime = new Map(
-      this._secondaryData
-        .filter((point) => typeof point?.value === "number")
-        .map((point) => [String(point.time), point.value])
-    );
+    const secondaryByTime = this._secondaryByTime || new Map();
 
     const segments = [];
     let currentSegment = [];
@@ -346,14 +345,21 @@ const els = {
   indicatorForm: document.getElementById("indicator-form"),
   chartStack: document.getElementById("chart-stack"),
   error: document.getElementById("error-message"),
+  symbolSearch: document.getElementById("symbol-search"),
+  symbolList: document.getElementById("symbol-list"),
+  symbolCount: document.getElementById("symbol-count"),
+  quickDurations: document.getElementById("quick-durations"),
+  loading: document.getElementById("chart-loading"),
+  ohlc: document.getElementById("chart-ohlc"),
+  dataCount: document.getElementById("chart-data-count"),
 };
 
 state.timeLabels = new Map();
 
 const chartTheme = {
   layout: {
-    background: { type: "solid", color: "#16171c" },
-    textColor: "#8d93a5",
+    background: { type: "solid", color: "#0e131c" },
+    textColor: "#8192ac",
     fontFamily: "IBM Plex Sans, PingFang SC, Microsoft YaHei, sans-serif",
   },
   grid: {
@@ -425,8 +431,8 @@ const chartTheme = {
   },
 };
 
-async function fetchJson(url) {
-  const response = await fetch(url, { cache: "no-store" });
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, { cache: "no-store", ...options });
   const payload = await response.json();
   if (!response.ok) {
     throw new Error(payload.error || "请求失败");
@@ -439,6 +445,10 @@ function setStreamStatus(text, active = false) {
     els.streamStatus.textContent = text;
   }
   els.streamStatusDot?.classList.toggle("is-active", active);
+  if (!active && /异常|重连/.test(text)) {
+    els.loading.querySelector("strong").textContent = text;
+    els.loading.lastElementChild.textContent = "请检查数据源或网络连接，系统会自动重试。";
+  }
 }
 
 function shouldUseBrowserPush(provider = getRequestedProvider(), barMode = getRequestedBarMode()) {
@@ -829,6 +839,7 @@ function connectRealtimeStream() {
 }
 
 function syncRealtimeTransport() {
+  if (document.hidden) return;
   if (shouldUseBrowserPush()) {
     connectRealtimeStream();
     return;
@@ -865,7 +876,8 @@ function isIndicatorEnabled(indicatorId) {
 }
 
 function loadWatchlistSymbols() {
-  const raw = window.localStorage.getItem(WATCHLIST_STORAGE_KEY);
+  let raw;
+  try { raw = window.localStorage.getItem(WATCHLIST_STORAGE_KEY); } catch { return []; }
   if (!raw) {
     return [];
   }
@@ -879,10 +891,13 @@ function loadWatchlistSymbols() {
 
 function persistWatchlistSymbols(symbols) {
   state.watchlistSymbols = [...new Set(symbols.filter(Boolean))];
-  window.localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(state.watchlistSymbols));
+  try { window.localStorage.setItem(WATCHLIST_STORAGE_KEY, JSON.stringify(state.watchlistSymbols)); } catch { /* Session favorites remain available. */ }
 }
 
 function syncWatchlistUi() {
+  renderSymbolList();
+  els.watchlistTabFavorites?.setAttribute("aria-pressed", String(state.watchlistMode === "favorites"));
+  els.watchlistTabAll?.setAttribute("aria-pressed", String(state.watchlistMode === "all"));
   els.watchlistTabFavorites?.classList.toggle("is-active", state.watchlistMode === "favorites");
   els.watchlistTabAll?.classList.toggle("is-active", state.watchlistMode === "all");
   const current = getRequestedSymbol();
@@ -952,7 +967,7 @@ function createIndicatorParamInput(indicatorId, param, enabled) {
     const nextValue = param.type === "bool" ? event.target.checked : event.target.value;
     updateIndicatorParamState(indicatorId, param.key, nextValue);
     if (isIndicatorEnabled(indicatorId)) {
-      await refreshSnapshot();
+      try { await refreshSnapshot(); } catch (error) { els.error.textContent = error.message; }
     }
   });
   return input;
@@ -990,6 +1005,17 @@ function syncMarketHeader(symbolLabel, durationSeconds, barMode, rangeTicks) {
   els.title.textContent = `${mainLabel} 图表工作台`;
   els.symbol.textContent = mainLabel;
   els.duration.textContent = formatBarModeLabel(barMode, durationSeconds, rangeTicks);
+  const favorite = state.watchlistSymbols.includes(getRequestedSymbol());
+  els.watchlistToggleCurrent.textContent = favorite ? "★" : "☆";
+  els.watchlistToggleCurrent.classList.toggle("is-active", favorite);
+  els.watchlistToggleCurrent.setAttribute("aria-label", favorite ? "移出自选" : "加入自选");
+  els.watchlistToggleCurrent.title = favorite ? "移出自选" : "加入自选";
+  syncQuickDurations();
+  els.symbolList.querySelectorAll("[data-symbol]").forEach((button) => {
+    const selected = button.dataset.symbol === getRequestedSymbol();
+    button.classList.toggle("is-active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
 }
 
 function formatDetailValue(value, fallback = "--") {
@@ -1051,6 +1077,7 @@ function buildDurationOptions(options, activeValue) {
     option.selected = seconds === activeValue;
     els.durationSelect.append(option);
   });
+  buildQuickDurations();
 }
 
 function buildProviderOptions(options, activeValue) {
@@ -1211,10 +1238,8 @@ function buildIndicatorSelector(indicators, defaults) {
       state.selectedIndicators = getIndicatorIds();
       toggleParamInputs(indicator.id, checkbox.checked);
       try {
-        const snapshot = await fetchSnapshotPayload();
-        rebuildCharts();
-        applySnapshot(snapshot);
-        syncAutoRefresh(snapshot.refresh_ms ?? state.config?.refresh_ms ?? 0);
+        disconnectRealtimeStream();
+        await refreshSnapshot();
       } catch (error) {
         els.error.textContent = error.message;
       }
@@ -1272,7 +1297,8 @@ function paneLayoutFor(indicators) {
 function syncRange(sourceChart, targetChart) {
   sourceChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
     if (range && !state.isAdjustingRange) {
-      targetChart.timeScale().setVisibleLogicalRange(range);
+      state.isAdjustingRange = true;
+      try { targetChart.timeScale().setVisibleLogicalRange(range); } finally { state.isAdjustingRange = false; }
     }
   });
 }
@@ -1697,6 +1723,12 @@ function rebuildCharts() {
           ? "56px"
           : "96px";
     els.chartStack.appendChild(pane);
+    if (paneId !== "price") {
+      const heading = document.createElement("span");
+      heading.className = "chart-pane-heading";
+      heading.textContent = paneId === VOLUME_PANE_ID ? "成交量 / VOLUME" : activeIndicators.find((item) => item.id === paneId)?.name || paneId.toUpperCase();
+      pane.append(heading);
+    }
 
     const paneLabels = paneLabelConfig(paneId);
     let labelOverlay = null;
@@ -1724,6 +1756,7 @@ function rebuildCharts() {
     state.charts.push({ paneId, container: pane, chart, labelOverlay, labelElements, labelConfig: paneLabels });
     chart.subscribeCrosshairMove((param) => {
       syncCrosshair(paneId, param);
+      if (paneId === "price") renderOhlc(param.seriesData?.get(state.seriesByKey.get("candles")));
     });
     if (paneId === "price") {
       chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
@@ -1996,6 +2029,7 @@ function applySnapshotDelta(delta) {
     state.activeRangeTicks
   );
   updatePaneLabelPositions();
+  updateChartReadout();
   return true;
 }
 
@@ -2069,6 +2103,10 @@ function applySnapshot(snapshot) {
     wickUpColor: "#6eff77",
     wickDownColor: "#ff335f",
   });
+  const activeIndicatorIds = new Set(displaySnapshot.indicators.map((indicator) => indicator.id));
+  [...state.seriesByKey.keys()]
+    .filter((key) => key.startsWith("indicator:") && !activeIndicatorIds.has(key.split(":")[1]))
+    .forEach(removeSeriesByKey);
   const activeBandPrimaryKeys = new Set();
   const candleMarkers = [];
 
@@ -2152,6 +2190,7 @@ function applySnapshot(snapshot) {
   state.renderedViewportSignature = nextViewportSignature;
   state.renderedSymbol = snapshot.symbol;
 
+  updateChartReadout();
   updatePaneLabelPositions();
 }
 
@@ -2160,8 +2199,11 @@ async function refreshSnapshot() {
   const requestedProvider = getRequestedProvider();
   const requestedSymbol = getRequestedSymbol();
   state.snapshotRefreshInFlight = true;
+  state.snapshotAbort?.abort();
+  const controller = new AbortController();
+  state.snapshotAbort = controller;
   try {
-    const snapshot = await fetchSnapshotPayload();
+    const snapshot = await fetchSnapshotPayload(controller.signal);
     if (requestId !== state.snapshotRequestId) {
       return;
     }
@@ -2174,6 +2216,8 @@ async function refreshSnapshot() {
     applySnapshot(snapshot);
     syncAutoRefresh(snapshot.refresh_ms ?? state.config?.refresh_ms ?? 0);
     syncRealtimeTransport();
+  } catch (error) {
+    if (error.name !== "AbortError") throw error;
   } finally {
     if (requestId === state.snapshotRequestId) {
       state.snapshotRefreshInFlight = false;
@@ -2181,10 +2225,10 @@ async function refreshSnapshot() {
   }
 }
 
-async function fetchSnapshotPayload() {
+async function fetchSnapshotPayload(signal) {
   const params = buildSnapshotParams();
   const query = params.toString();
-  return fetchJson(`/api/snapshot${query ? `?${query}` : ""}`);
+  return fetchJson(`/api/snapshot${query ? `?${query}` : ""}`, { signal });
 }
 
 function buildSnapshotParams() {
@@ -2196,8 +2240,8 @@ function buildSnapshotParams() {
   params.set("range_ticks", String(getRequestedRangeTicks()));
   params.set("brick_length", String(getRequestedBrickLength()));
   params.set("data_length", String(currentRequestedDataLength()));
+  params.set("indicators", state.selectedIndicators.join(","));
   if (state.selectedIndicators.length) {
-    params.set("indicators", state.selectedIndicators.join(","));
     const selectedParams = {};
     state.selectedIndicators.forEach((indicatorId) => {
       selectedParams[indicatorId] = state.indicatorParams[indicatorId] || {};
@@ -2252,7 +2296,7 @@ function syncAutoRefresh(refreshMs) {
     window.clearInterval(state.refreshTimerId);
     state.refreshTimerId = null;
   }
-  if (shouldUseBrowserPush()) {
+  if (document.hidden || shouldUseBrowserPush()) {
     return;
   }
   const effectiveRefreshMs = refreshMs;
@@ -2312,7 +2356,8 @@ async function boot() {
   );
   renderProviderMeta(state.config);
   rebuildWsTimeIndex({ candles: [], time_labels: {} });
-  window.localStorage.removeItem("qh_terminal_template_v1");
+  // Provider and symbol always inherit server startup defaults.
+  setupWorkbench();
 
   els.symbolSelect.addEventListener("change", async () => {
     try {
@@ -2402,8 +2447,150 @@ async function boot() {
   });
 }
 
-window.addEventListener("resize", resizeCharts);
+let resizeFrame = null;
+const chartResizeObserver = new ResizeObserver(() => {
+  if (resizeFrame !== null) return;
+  resizeFrame = requestAnimationFrame(() => { resizeFrame = null; resizeCharts(); });
+});
+chartResizeObserver.observe(els.chartStack);
 
 boot().catch((error) => {
+  els.loading.querySelector("strong").textContent = "行情加载失败";
+  els.loading.lastElementChild.textContent = "请检查连接后刷新页面重试。";
   els.error.textContent = error.message;
 });
+
+
+function buildQuickDurations() {
+  els.quickDurations.replaceChildren();
+  const available = [...els.durationSelect.options].map((item) => Number(item.value));
+  [60, 300, 900, 3600, 14400, 86400].filter((value) => available.includes(value)).forEach((seconds) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.duration = seconds;
+    button.textContent = seconds >= 86400 ? "1D" : seconds >= 3600 ? `${seconds / 3600}H` : `${seconds / 60}m`;
+    button.addEventListener("click", () => {
+      if (getRequestedDuration() === seconds) return;
+      els.durationSelect.value = String(seconds);
+      syncQuickDurations();
+      els.durationSelect.dispatchEvent(new Event("change"));
+    });
+    els.quickDurations.append(button);
+  });
+  syncQuickDurations();
+}
+
+function syncQuickDurations() {
+  els.quickDurations.querySelectorAll("button").forEach((button) => {
+    const selected = Number(button.dataset.duration) === getRequestedDuration();
+    button.classList.toggle("is-active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+}
+
+function renderSymbolList() {
+  const query = state.symbolQuery.trim().toLowerCase();
+  const contracts = (state.config?.contracts || []).filter((item) =>
+    (state.watchlistMode !== "favorites" || state.watchlistSymbols.includes(item.symbol)) &&
+    (!query || `${item.symbol} ${item.label} ${item.name || ""}`.toLowerCase().includes(query))
+  );
+  els.symbolCount.textContent = contracts.length > 100 ? `前 100 / ${contracts.length} · 搜索更多` : `${contracts.length} 个`;
+  const fragment = document.createDocumentFragment();
+  contracts.slice(0, 100).forEach((contract) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "symbol-row";
+    button.dataset.symbol = contract.symbol;
+    const selected = contract.symbol === getRequestedSymbol();
+    button.classList.toggle("is-active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    const content = document.createElement("span");
+    const title = document.createElement("strong");
+    title.textContent = contract.label || contract.symbol;
+    const subtitle = document.createElement("small");
+    subtitle.textContent = contract.symbol;
+    content.append(title, subtitle);
+    const star = document.createElement("span");
+    star.textContent = state.watchlistSymbols.includes(contract.symbol) ? "★" : "↗";
+    button.append(content, star);
+    fragment.append(button);
+  });
+  if (!contracts.length) {
+    const empty = document.createElement("div");
+    empty.className = "list-empty";
+    empty.textContent = query ? "没有匹配的合约，试试其他关键词。" : "自选为空，点击合约旁的 ☆ 添加。";
+    fragment.append(empty);
+  }
+  els.symbolList.replaceChildren(fragment);
+}
+
+function renderOhlc(candle) {
+  candle ||= (state.seriesDataByKey.get("candles") || []).at(-1);
+  if (!candle) return;
+  const fragment = document.createDocumentFragment();
+  [["O", candle.open], ["H", candle.high], ["L", candle.low], ["C", candle.close]].forEach(([label, value]) => {
+    const span = document.createElement("span");
+    span.textContent = `${label} `;
+    const number = document.createElement("b");
+    number.textContent = formatNumberValue(value, 2);
+    span.append(number);
+    fragment.append(span);
+  });
+  els.ohlc.replaceChildren(fragment);
+}
+
+function updateChartReadout() {
+  const count = (state.seriesDataByKey.get("candles") || []).length;
+  els.loading.hidden = count > 0;
+  if (!count) {
+    els.loading.querySelector("strong").textContent = "等待行情数据";
+    els.loading.lastElementChild.textContent = "当前数据源尚未返回 K 线";
+  }
+  els.dataCount.textContent = `${count.toLocaleString()} 根 K 线 · ${state.selectedIndicators.length} 个指标`;
+  renderOhlc();
+}
+
+function setupWorkbench() {
+  els.symbolSearch.addEventListener("input", () => { state.symbolQuery = els.symbolSearch.value; renderSymbolList(); });
+  els.symbolList.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-symbol]");
+    if (!button) return;
+    els.symbolSelect.value = button.dataset.symbol;
+    syncWatchlistUi();
+    els.symbolSelect.dispatchEvent(new Event("change"));
+  });
+  document.getElementById("chart-fit").addEventListener("click", () => {
+    state.charts.forEach(({chart}) => { chart.priceScale("right").applyOptions({autoScale: true}); chart.timeScale().fitContent(); });
+  });
+  document.getElementById("chart-latest").addEventListener("click", () => {
+    const count = (state.seriesDataByKey.get("candles") || []).length;
+    if (!count) return;
+    state.charts.forEach(({chart}) => {
+      chart.priceScale("right").applyOptions({autoScale: true});
+      chart.timeScale().setVisibleLogicalRange({from: Math.max(0, count - DEFAULT_VISIBLE_BARS), to: count + RANGE_RIGHT_PADDING_BARS});
+    });
+  });
+  const focusButton = document.getElementById("chart-focus");
+  focusButton.addEventListener("click", () => {
+    const active = document.body.classList.toggle("focus-mode");
+    focusButton.setAttribute("aria-pressed", String(active));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.target.closest("input, select, textarea, [contenteditable]")) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "/") { event.preventDefault(); if (document.body.classList.contains("focus-mode")) focusButton.click(); els.symbolSearch.focus(); }
+    if (event.key.toLowerCase() === "f") { event.preventDefault(); focusButton.click(); }
+    if (event.key === "Escape" && document.body.classList.contains("focus-mode")) focusButton.click();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      disconnectRealtimeStream();
+      clearInterval(state.refreshTimerId);
+      state.snapshotAbort?.abort();
+    } else {
+      syncAutoRefresh(state.config.refresh_ms);
+      if (shouldUseBrowserPush()) syncRealtimeTransport();
+      else refreshSnapshot().catch((error) => { els.error.textContent = error.message; });
+    }
+  });
+}

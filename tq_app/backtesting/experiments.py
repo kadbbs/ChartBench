@@ -22,6 +22,8 @@ from tq_app.config_profiles import load_backtest_profile
 
 from .application import BacktestApplication, BacktestRunRequest
 from .engine import BacktestResult
+from .research_data import inspect_market_cache, research_data_status
+from .runtime import parse_time_ms
 from .path_research import (
     PATH_INTRABAR_POLICIES,
     PATH_STOP_UNITS,
@@ -131,12 +133,18 @@ class BacktestExperimentManager:
         self._thread.start()
 
     def submit(self, payload: dict[str, Any]) -> dict[str, Any]:
-        is_path_research = str(payload.get("workflow") or "") == "signal_path"
+        workflow = str(payload.get("workflow") or "standard")
+        is_path_research = workflow == "signal_path"
+        if workflow == "data_preparation":
+            payload = {**payload, "grid": {}, "overrides": {**(payload.get("overrides") or {}), "cache_enabled": True}}
         spec = (
             build_path_experiment_spec(self.project_root, payload)
             if is_path_research
             else build_experiment_spec(self.project_root, payload)
         )
+        BacktestApplication(self.project_root).resolve(spec.base_request)
+        if isinstance(spec, PathExperimentSpec) and spec.baseline_run_id:
+            validate_path_baseline(self.project_root, spec, self.baseline_metadata(spec.baseline_run_id))
         total_combinations = (
             spec.combination_count
             if isinstance(spec, PathExperimentSpec)
@@ -154,8 +162,8 @@ class BacktestExperimentManager:
             "run_id": run_id,
             "name": spec.name,
             "profile": spec.profile,
-            "workflow": "signal_path" if is_path_research else "standard",
-            "action": spec.action if isinstance(spec, PathExperimentSpec) else "backtest",
+            "workflow": workflow,
+            "action": spec.action if isinstance(spec, PathExperimentSpec) else "prepare_data" if workflow == "data_preparation" else "backtest",
             "status": "queued",
             "phase": "等待执行",
             "progress": 0,
@@ -215,6 +223,17 @@ class BacktestExperimentManager:
 
     def request_payload(self, run_id: str) -> dict[str, Any]:
         return _read_json(self._safe_run_dir(run_id) / "request.json")
+
+    def baseline_metadata(self, run_id: str) -> dict[str, Any]:
+        run_dir = self._safe_run_dir(run_id)
+        path = run_dir / "dataset" / "manifest.json"
+        if not path.is_file() or not (run_dir / "dataset" / "internal.json.gz").is_file():
+            raise FileNotFoundError("该任务没有可复用的基准数据集。")
+        manifest = _read_json(path)
+        source_request = run_dir / "request.json"
+        if source_request.is_file():
+            manifest["source_profile"] = _read_json(source_request).get("profile")
+        return manifest
 
     def artifacts(self, run_id: str) -> list[dict[str, Any]]:
         return artifact_catalog(self._safe_run_dir(run_id))
@@ -573,37 +592,26 @@ def build_path_experiment_spec(project_root: Path, payload: dict[str, Any]) -> P
 
 def cache_coverage(project_root: Path, payload: dict[str, Any]) -> dict[str, Any]:
     spec = build_experiment_spec(project_root, {**payload, "grid": {}})
-    request = spec.base_request
-    product = f"BINANCE_{request.product_type}" if request.provider == "binance" else request.product_type
-    filename = f"{product.upper()}_{request.symbol.upper()}_{request.duration_seconds}s_{request.kline_type.upper()}.csv"
-    path = project_root / request.cache_dir / filename
-    response: dict[str, Any] = {
-        "path": str(path.relative_to(project_root)),
-        "exists": path.exists(),
-        "size_bytes": path.stat().st_size if path.exists() else 0,
-        "first_time": None,
-        "last_time": None,
-        "coverage_pct": 0.0,
-        "complete": False,
+    resolved = BacktestApplication(project_root).resolve(spec.base_request)
+    return inspect_market_cache(project_root, resolved.market_request)
+
+
+def validate_path_baseline(project_root: Path, spec: PathExperimentSpec, manifest: dict[str, Any]) -> None:
+    """Prevent editable form values from silently describing a different dataset."""
+    resolved = BacktestApplication(project_root).resolve(spec.base_request)
+    expected = {
+        "provider": spec.base_request.provider, "symbol": spec.base_request.symbol,
+        "duration_seconds": spec.base_request.duration_seconds,
+        "signal_strategy": resolved.strategy.signal_strategy_name,
     }
-    if not path.exists():
-        return response
-    first_ms, last_ms = _csv_time_bounds(path)
-    response["first_time"] = _time_label(first_ms)
-    response["last_time"] = _time_label(last_ms)
-    try:
-        start_ms = int(pd.Timestamp(request.start_time).tz_localize("Asia/Shanghai").tz_convert("UTC").timestamp() * 1000)
-        end_ms = int(pd.Timestamp(request.end_time).tz_localize("Asia/Shanghai").tz_convert("UTC").timestamp() * 1000)
-    except (TypeError, ValueError):
-        response["coverage_pct"] = 100.0
-        response["complete"] = True
-        return response
-    requested_span = max(end_ms - start_ms, 1)
-    covered = max(min(last_ms, end_ms) - max(first_ms, start_ms), 0)
-    response["coverage_pct"] = round(min(covered / requested_span * 100, 100.0), 2)
-    tolerance = request.duration_seconds * 1000
-    response["complete"] = first_ms <= start_ms + tolerance and last_ms >= end_ms - tolerance
-    return response
+    for key, value in expected.items():
+        if str(manifest.get(key, "")).lower() != str(value).lower():
+            raise ValueError(f"所选基准样本的 {key} 与当前配置不一致，请使用基准原始配置或重新生成。")
+    for field, dataset_field in (("start_time", "first_time"), ("end_time", "last_time")):
+        requested = parse_time_ms(getattr(spec.base_request, field))
+        actual = manifest.get(dataset_field)
+        if requested is not None and actual is not None and abs(requested - int(actual) * 1000) > spec.base_request.duration_seconds * 1000:
+            raise ValueError("复用基准时不能修改数据时间范围；请重新生成基准。")
 
 
 def _execute_experiment_process(project_root_raw: str, run_id: str) -> None:
@@ -615,6 +623,23 @@ def _execute_experiment_process(project_root_raw: str, run_id: str) -> None:
     _write_json(status_path, status)
     try:
         payload = _read_json(run_dir / "request.json")
+        if str(payload.get("workflow") or "") == "data_preparation":
+            spec = build_experiment_spec(project_root, {**payload, "grid": {}})
+            application = BacktestApplication(project_root)
+            resolved = application.resolve(replace(spec.base_request, cache_enabled=True))
+            status.update(phase="下载并补齐执行与高周期行情（含预热）", progress=5)
+            _write_json(status_path, status)
+            application.prepare_market(resolved)
+            readiness = research_data_status(project_root, resolved)
+            if not readiness["complete"]:
+                raise ValueError("行情准备后仍存在缺口，请检查数据范围及交易所历史可用性。")
+            _write_json(run_dir / "summary.json", {
+                "type": "data_preparation", "name": spec.name, "data_readiness": readiness,
+            })
+            status.update(status="succeeded", phase="行情缓存已准备，可生成基准或回测", progress=100,
+                          completed_combinations=1, finished_at=_now_iso(), error=None)
+            _write_json(status_path, status)
+            return
         if str(payload.get("workflow") or "") == "signal_path":
             _execute_path_experiment(
                 project_root=project_root,
@@ -753,6 +778,7 @@ def _execute_path_experiment(
         status.update(phase="加载已有无风控信号路径", progress=38)
         _write_json(status_path, status)
         dataset = load_signal_path_dataset(dataset_path)
+        validate_path_baseline(project_root, spec, dataset.manifest)
         if (
             str(dataset.manifest.get("symbol") or "").upper()
             != spec.base_request.symbol.upper()
@@ -1204,27 +1230,6 @@ def _write_summary_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         writer = csv.DictWriter(file, fieldnames=list(flattened[0]))
         writer.writeheader()
         writer.writerows(flattened)
-
-
-def _csv_time_bounds(path: Path) -> tuple[int, int]:
-    with path.open("rb") as file:
-        header = file.readline()
-        first_line = file.readline()
-        if not header or not first_line:
-            raise ValueError("缓存文件为空。")
-        file.seek(0, 2)
-        position = file.tell() - 1
-        while position > 0:
-            file.seek(position)
-            if file.read(1) == b"\n" and position < file.tell():
-                candidate = file.readline().strip()
-                if candidate:
-                    last_line = candidate
-                    break
-            position -= 1
-        else:
-            last_line = first_line.strip()
-    return int(first_line.split(b",", 1)[0]), int(last_line.split(b",", 1)[0])
 
 
 def _directory_usage(path: Path) -> tuple[int, int]:

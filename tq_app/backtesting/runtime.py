@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -39,24 +39,39 @@ def prepare_backtest_market(
     live_config: Any,
     strategy: Any,
 ) -> PreparedBacktestMarket:
-    bars = _fetch(project_root, request, request.duration_seconds, request.data_length, request.start_time_ms)
-    htf_bars = None
-    reentry_htf_bars = None
-    primary_duration: int | None = None
-    reentry_duration: int | None = None
-    if bool(live_config.htf_hull_filter_enabled):
-        primary_duration = int(strategy.primary_htf_duration_seconds)
-        htf_bars = _fetch_higher_timeframe(project_root, request, primary_duration)
-        raw_reentry_duration = strategy.reentry_confirmation_duration_seconds
-        if raw_reentry_duration is not None:
-            reentry_duration = int(raw_reentry_duration)
-            reentry_htf_bars = _fetch_higher_timeframe(project_root, request, reentry_duration)
+    requirements = market_data_requirements(request, live_config, strategy)
+    frames = {
+        name: _fetch(project_root, item, item.duration_seconds, item.data_length, item.start_time_ms)
+        for name, item in requirements
+    }
+    durations = {name: item.duration_seconds for name, item in requirements}
     return PreparedBacktestMarket(
-        bars=bars,
-        htf_bars=htf_bars,
-        reentry_htf_bars=reentry_htf_bars,
-        primary_htf_duration_seconds=primary_duration,
-        reentry_htf_duration_seconds=reentry_duration,
+        bars=frames["execution"],
+        htf_bars=frames.get("primary"),
+        reentry_htf_bars=frames.get("reentry"),
+        primary_htf_duration_seconds=durations.get("primary"),
+        reentry_htf_duration_seconds=durations.get("reentry"),
+    )
+
+
+def market_data_requirements(
+    request: BacktestMarketRequest, live_config: Any, strategy: Any,
+) -> list[tuple[str, BacktestMarketRequest]]:
+    """Use one dependency plan for cache inspection and actual market preparation."""
+    requirements = [("execution", request)]
+    if bool(live_config.htf_hull_filter_enabled):
+        requirements.append(("primary", _higher_timeframe_request(request, int(strategy.primary_htf_duration_seconds))))
+        if strategy.reentry_confirmation_duration_seconds is not None:
+            requirements.append(("reentry", _higher_timeframe_request(request, int(strategy.reentry_confirmation_duration_seconds))))
+    return requirements
+
+
+def _higher_timeframe_request(request: BacktestMarketRequest, duration_seconds: int) -> BacktestMarketRequest:
+    return replace(
+        request,
+        duration_seconds=duration_seconds,
+        data_length=max(int(request.data_length * request.duration_seconds / duration_seconds) + 120, 200),
+        start_time_ms=max(request.start_time_ms - 120 * duration_seconds * 1000, 0) if request.start_time_ms is not None else None,
     )
 
 
@@ -91,11 +106,8 @@ def _fetch_higher_timeframe(
     request: BacktestMarketRequest,
     duration_seconds: int,
 ) -> pd.DataFrame:
-    length = max(int(request.data_length * request.duration_seconds / duration_seconds) + 120, 200)
-    start_time_ms = None
-    if request.start_time_ms is not None:
-        start_time_ms = max(request.start_time_ms - 120 * duration_seconds * 1000, 0)
-    return _fetch(project_root, request, duration_seconds, length, start_time_ms)
+    higher = _higher_timeframe_request(request, duration_seconds)
+    return _fetch(project_root, higher, higher.duration_seconds, higher.data_length, higher.start_time_ms)
 
 
 def _fetch(
