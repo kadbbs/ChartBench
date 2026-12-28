@@ -48,6 +48,7 @@ async function rest(endpoint, params) {
 }
 export class Bitget {
   name = 'Bitget'
+  channels = ['book', 'trade']
   intervals = Object.keys(frames)
   async history(symbol, frame) {
     return (

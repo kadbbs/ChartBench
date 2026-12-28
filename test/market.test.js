@@ -1,8 +1,11 @@
+import { PassThrough } from 'node:stream'
+import { JsonLines } from '../market/jsonl.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { Series, depth } from '../market/indicators.js'
-import { Hub } from '../market/hub.js'
+import { Gateway } from '../gateway.js'
+import { Engine } from '../market/engine.js'
 function bar(time, close = time) {
   return { time, close, open: time, high: time, low: time, volume: 1 }
 }
@@ -45,6 +48,7 @@ test('shared snapshot, push by microtask, resync and unsubscribe', async () => {
     loads = 0
   const source = {
     intervals: ['1H'],
+    channels: ['book', 'trade'],
     connect(cb) {
       emit = cb
       return (...args) => events.push(args)
@@ -57,7 +61,16 @@ test('shared snapshot, push by microtask, resync and unsubscribe', async () => {
       return []
     },
   }
-  const h = new Hub(source, { BTC: 2 })
+  const h = new Gateway(
+    new Engine([
+      {
+        source,
+        venue: 'A',
+        market: 'SPOT',
+        products: [{ symbol: 'BTC', base: 'BTC', quote: 'USD', precision: 2 }],
+      },
+    ]),
+  )
   const clients = [0, 1].map(() => {
     const ws = Object.assign(new EventEmitter(), {
       readyState: 1,
@@ -66,7 +79,7 @@ test('shared snapshot, push by microtask, resync and unsubscribe', async () => {
         this.log.push(JSON.parse(msg))
       },
     })
-    h.join(ws, 'BTC', '1H')
+    h.join(ws, 'A:SPOT:BTC', '1H')
     return ws
   })
   emit('1H', 'BTC', bar(2))
@@ -94,4 +107,97 @@ test('shared snapshot, push by microtask, resync and unsubscribe', async () => {
   assert.deepEqual(events.at(-1), ['BTC', 'book', false])
   clients[0].emit('close')
   assert.deepEqual(events.at(-1), ['BTC', 'trade', false])
+})
+
+test('tick-only feeds isolate identical symbols, aggregate OHLCV and release once', () => {
+  const engine = new Engine([])
+  const instruments = [],
+    bars = []
+  engine.on('instrument', (i) => instruments.push(i))
+  engine.on('bar', (id, f, b) => bars.push([id, f, b]))
+
+  function add(venue) {
+    let emit
+    engine.register({
+      venue,
+      market: 'FX',
+      products: [{ symbol: 'EURUSD', base: 'EUR', quote: 'USD', precision: 5 }],
+      source: {
+        tickOnly: true,
+        intervals: ['1m', '1H'],
+        connect(cb) {
+          emit = cb
+          return () => {}
+        },
+      },
+    })
+    return (ts, price, size = 1) =>
+      emit('ticker', 'EURUSD', { ts, price, size })
+  }
+  const a = add('A'),
+    b = add('B')
+  assert.equal(instruments.length, 2)
+  const stop = engine.retain('A:FX:EURUSD', '1m')
+  a(60000, 10)
+  b(61000, 100)
+  a(61000, 12, 4)
+  a(62000, 9)
+  a(61000, 200)
+  a(120000, 11)
+  const minute = bars
+    .filter(([id, f]) => id === 'A:FX:EURUSD' && f === '1m')
+    .map((x) => x[2])
+  assert.deepEqual(
+    minute.map((r) => [r.time, r.open, r.high, r.low, r.close, r.volume]),
+    [
+      [60, 10, 10, 10, 10, 1],
+      [60, 10, 12, 10, 12, 5],
+      [60, 10, 12, 9, 9, 6],
+      [120, 11, 11, 11, 11, 1],
+    ],
+  )
+  assert.equal(engine.states.get('B:FX:EURUSD').quote.price, 100)
+  assert.equal(bars.filter(([id]) => id === 'B:FX:EURUSD').length, 1)
+  stop()
+  stop()
+  assert.equal(engine.group('A:FX:EURUSD', '1m').refs, 0)
+  assert.throws(() => add('A'), /Duplicate feed/)
+})
+
+test('independent JSONL streams route status, quotes and bars through the gateway', async () => {
+  const inputs = [new PassThrough(), new PassThrough()]
+  const engine = new Engine(
+    inputs.map((input, i) => ({
+      source: new JsonLines(input, ['1m']),
+      venue: 'FEED' + i,
+      market: 'EQUITY',
+      products: [{ symbol: 'ABC', base: 'ABC', quote: 'EUR', precision: 2 }],
+    })),
+  )
+  const gateway = new Gateway(engine)
+  const ws = Object.assign(new EventEmitter(), {
+    readyState: 1,
+    log: [],
+    send(msg) {
+      this.log.push(JSON.parse(msg))
+    },
+  })
+  gateway.join(ws, 'FEED0:EQUITY:ABC', '1m')
+  inputs[1].write('{"symbol":"ABC","ts":60001,"price":15}\n')
+  await Promise.resolve()
+  assert.equal(
+    ws.log.some((m) => m.online || m.patch),
+    false,
+  )
+  inputs[0].write('invalid\n{"symbol":"ABC","ts":60005,"price":20,"size":3}\n')
+  await Promise.resolve()
+  assert.equal(ws.log.find((m) => m.patch).patch[0].close, 20)
+  assert.equal(ws.log.at(-1).quotes['FEED0:EQUITY:ABC'].price, 20)
+  assert.equal(
+    ws.log.some((m) => m.online),
+    true,
+  )
+  ws.emit('close')
+  inputs.forEach((input) => input.end())
+  assert.equal(gateway.routes.size, 0)
 })

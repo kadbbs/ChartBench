@@ -12,19 +12,45 @@ npm start
 ## 数据路径
 
 1. market/bitget.js 管理一条公共 WebSocket、订阅变更、心跳和断线退避。启动时读取一次 ticker 快照，为 12 个 USDT 现货交易对预热小时线，供列表最近 48 根小时线的缩略图使用。其他周期首次打开才加载。日线按 UTC 0 点分界，界面显示 UTC+8。
-2. market/hub.js 按交易对和周期共享历史及实时流。历史请求进行时缓存实时 K 线，收到快照后按时间合并。重连时重新订阅并补历史，失败按指数退避重试。非小时线最后一个浏览器离开 30 秒后释放。盘口和成交按当前标签订阅。
+2. market/engine.js 按交易对和周期共享历史及实时流。历史请求进行时缓存实时 K 线，收到快照后按时间合并。重连时重新订阅并补历史，失败按指数退避重试。非小时线最后一个浏览器离开 30 秒后释放。盘口和成交按当前标签订阅。
 3. market/indicators.js 在后端计算 MA7/25/99、MACD(12,26,9)、单根涨幅、缩略图坐标和盘口累计深度。MACD 柱值为 2 × (DIF − DEA)，EMA 以首个收盘价初始化。同一根 K 线的修订以前一根已收盘状态为基准。24h 统计使用交易所字段。
-4. 行情到达即触发处理，微任务合并同批变化，每个订阅组共享序列化结果。发送缓冲超过 512 KiB 的慢连接会被断开，由浏览器重连取新快照。无行情定时查询或固定推送周期。心跳、订阅变更限速、缓存回收、失败重试和页面时钟独立运行。
-5. server.js 提供 GET /config 和 WebSocket /stream?symbol=BTCUSDT&frame=1H。服务端以 JSON 发送 quotes、online、bars、patch、book 或 trades。浏览器发送纯文本 book 或 trades 切换明细。web/ 只连同源服务，收到数据后按需安排下一帧，合并同一时间戳的变化，首屏 setData，后续 update。
+4. gateway.js 将内存事件按来源、品种和周期路由给浏览器。行情到达即触发处理，微任务合并同批变化，每个订阅组共享序列化结果。发送缓冲超过 512 KiB 的慢连接会被断开，由浏览器重连取新快照。无行情定时查询或固定推送周期。心跳、订阅变更限速、缓存回收、失败重试和页面时钟独立运行。
+5. server.js 提供 GET /config 和 WebSocket /stream?symbol=BITGET:SPOT:BTCUSDT&frame=1H。服务端以 JSON 发送 quotes、online、bars、patch、book 或 trades。浏览器发送纯文本 book 或 trades 切换明细。web/ 只连同源服务，收到数据后按需安排下一帧，合并同一时间戳的变化，首屏 setData，后续 update。
 
 ## 扩展行情源
 
-在 market/ 中实现与 Bitget 相同的适配器，并在 server.js 替换 source。标准周期键沿用现有 intervals。新增 USDT 交易对在 assets 配置小数精度，可选在 web/main.js 添加图标。
+在 `market/config.js` 的 sources() 数组中追加配置。默认只启用 Bitget。每个来源拥有独立连接、状态和品种表，标识为 `venue:market:symbol`。例如 BITGET:SPOT:BTCUSDT。相同的原始代码可以出现在不同来源，组合标识必须唯一。网页通过 /config 读取精度、名称、计价单位、周期和可用通道，配置修改后重启服务。
 
-- name 和 intervals 分别为源名称和支持的周期数组。
-- history(symbol, frame) 异步返回时间升序的 {time, open, high, low, close, volume} 数组。time 是 Unix 秒，成交量用基础币。
-- tickers(symbols) 异步返回 {symbol, price, high, low, change, volume, ts} 数组。change 是百分数，volume 是 24h 计价币成交额，ts 是毫秒。
-- connect(emit) 返回 (symbol, kind, enabled) 订阅控制函数。收到数据时调用 emit(kind, symbol, payload)。kind 为周期键、ticker、book 或 trade。盘口传入含 asks 和 bids 的五档快照，各档为 [price, size]，最优价在前。成交传入 {ts, price, size, buy, id} 数组。通过 emit('online', null, boolean) 通知连接状态，重连成功时 emit('resync')。
+内置的第二个适配器可从 Node 可读流接入按时间排序的逐行 JSON。以下示例可保存到项目根目录的 example.js，通过 `node example.js < ticks.jsonl` 独立运行，无需启动 Web 服务。
+
+```js
+import { Engine } from './market/engine.js'
+import { JsonLines } from './market/jsonl.js'
+
+const engine = new Engine([])
+engine.on('bar', (id, frame, bar) => console.log(id, frame, bar))
+engine.register({
+  venue: 'LOCAL', market: 'FX', label: '本地外汇',
+  source: new JsonLines(process.stdin, ['1m']),
+  products: [{symbol:'EURUSD', base:'EUR', quote:'USD', precision:5}]
+})
+```
+
+ticks.jsonl 的两条示例记录如下。
+
+```jsonl
+{"symbol":"EURUSD","ts":1700000000000,"price":1.085,"size":2}
+{"symbol":"EURUSD","ts":1700000001000,"price":1.086,"size":1}
+```
+
+### 适配器约定
+
+- intervals 取 market/engine.js 中 seconds 的周期键。channels 可包含 book、trade。适配器只提供 Tick 时指定 tickOnly 为 true。
+- connect(emit) 返回 (symbol, kind, enabled) 订阅控制函数。收到数据时调用 emit(kind, symbol, payload)。kind 为周期键、ticker、book 或 trade。通过 emit('online', null, boolean) 通知状态，重连成功时 emit('resync') 触发该源的历史补齐。
+- ticker 至少包含 price 和 ts（Unix 毫秒），可提供 24h 的 high、low、change（百分数）和 volume（计价币成交额）。逐笔增量成交量用 size，缺省为 0。可选的异步 tickers(symbols) 返回附带 symbol 的快照数组。
+- 原生 K 线以 {time, open, high, low, close, volume} 传入，time 用 Unix 秒。可选的异步 history(symbol, frame) 返回相同格式、按时间升序的数组。盘口含 asks 和 bids，按最优价在前排列 [price, size]。成交传入 {ts, price, size, buy, id} 数组。
+- 引擎发出 instrument、status、tick、quote、bar、snapshot、book、trade 和 unavailable 内存事件。通过 engine.retain(id, kind) 共享订阅周期或盘口、成交，调用返回函数释放。行情报价和缩略图周期常驻。engine.snapshot(id, frame) 读取当前已计算的 K 线。
+- Tick 合成基于 UTC 固定时间桶，只覆盖订阅后的数据，不填充空桶。适配器需提前处理乱序、重复、累计成交量转换及交易时段。JSONL 按输入速度读取，文件结束会标记为离线。需要交易日历的品种可由适配器提供原生 K 线。
 
 ## 验证
 
@@ -36,7 +62,7 @@ npx playwright install chromium
 npm run browser
 ```
 
-- 单元测试覆盖未收盘修订、淘汰、深度、共享订阅、微任务合并和模拟重连。
+- 单元测试覆盖未收盘修订、淘汰、深度、共享订阅、微任务合并和模拟重连、跨来源同名品种隔离、逐笔合成和独立数据流。
 - test/fanout.js 在单进程回环网络上模拟 100 个 WebSocket 客户端，每轮等所有客户端解析完毕才开始下一轮。预热 30 轮后统计 500 轮。可用 node test/fanout.js 200 1000 调整。结果包含指标更新和 JSON 编解码，不能推算公网延迟或最大并发。
 - test/browser.js 通过 Chromium 验证真实数据、周期和交易对切换、盘口与成交、指标、绘图、前端断线重连和移动布局。页面内另做约 5 秒合成测试，每次 requestAnimationFrame 向消息处理器注入 20 次同一根 K 线的修订，测量帧间隔。它不测量上游网络，也不代表每条消息都独立绘制。
 

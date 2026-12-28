@@ -2,24 +2,12 @@ import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { WebSocketServer } from 'ws'
-import { Bitget } from './market/bitget.js'
-import { Hub } from './market/hub.js'
+import { sources } from './market/config.js'
+import { Engine } from './market/engine.js'
+import { Gateway } from './gateway.js'
 
-const source = new Bitget()
-const assets = {
-  BTCUSDT: 2,
-  ETHUSDT: 2,
-  SOLUSDT: 2,
-  BNBUSDT: 2,
-  XRPUSDT: 4,
-  DOGEUSDT: 5,
-  ADAUSDT: 4,
-  AVAXUSDT: 3,
-  LINKUSDT: 3,
-  DOTUSDT: 5,
-  LTCUSDT: 2,
-  TRXUSDT: 5,
-}
+const engine = new Engine(sources())
+const hub = new Gateway(engine)
 const files = new Map()
 for (const [path, file, type] of [
   ['/', 'web/index.html', 'text/html'],
@@ -31,14 +19,12 @@ for (const [path, file, type] of [
     ? readFileSync(file)
     : Buffer.from(
         JSON.stringify({
-          assets,
-          source: source.name,
-          frames: source.intervals,
+          assets: Object.fromEntries(engine.instruments),
         }),
       )
   files.set(path, { raw, gzip: gzipSync(raw), type })
 }
-const hub = new Hub(source, assets)
+
 const server = http.createServer((req, res) => {
   const file = files.get(req.url.split('?')[0])
   if (!file) {

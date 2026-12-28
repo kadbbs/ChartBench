@@ -30,7 +30,9 @@ import {
 import { graph } from './chart.js'
 const icons = { btc, eth, sol, bnb, xrp, doge, ada, avax, link, dot, ltc, trx }
 const $ = (id) => document.getElementById(id)
-const base = (s) => s.slice(0, -4)
+let assets
+const base = (s) => assets[s].base
+const pair = (s) => base(s) + '/' + assets[s].quote
 const img = (s) =>
   !icons[base(s).toLowerCase()]
     ? ''
@@ -39,7 +41,7 @@ const img = (s) =>
       '">'
 const icon = (id, item) => $(id).replaceChildren(createElement(item))
 const color = (v) => (v >= 0 ? 'up' : 'down')
-const pct = (v) => (v > 0 ? '+' : '') + v.toFixed(2) + '%'
+const pct = (v) => (v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%')
 const time = (ts) => new Date(ts + 28800000).toISOString().slice(11, 19)
 function tick() {
   document.querySelector('time').textContent = time(Date.now()) + ' (UTC+8)'
@@ -112,16 +114,17 @@ for (const id of ['settings', 'ind'])
     }
   }
 async function run() {
-  const { assets, source, frames } = await fetch('/config').then((r) =>
-    r.json(),
-  )
-  $('source').textContent = source + ' 现货'
+  assets = (await fetch('/config').then((r) => r.json())).assets
+  const frames = [...new Set(Object.values(assets).flatMap((a) => a.frames))]
+  const multiple = new Set(Object.values(assets).map((a) => a.feed)).size > 1
   const symbols = Object.keys(assets),
     quotes = {},
     nodes = {},
     format = {}
   let symbol = symbols[0],
-    frame = '1H',
+    frame = assets[symbol].frames.includes('1H')
+      ? '1H'
+      : assets[symbol].frames[0],
     socket,
     book,
     trades = [],
@@ -129,23 +132,30 @@ async function run() {
     favorites = false,
     sort = '',
     direction = -1
+  const saved =
+    JSON.parse(localStorage.getItem('stars') || 'null') ?? symbols.slice(0, 3)
   const stars = new Set(
-    JSON.parse(
-      localStorage.getItem('stars') || '["BTCUSDT","ETHUSDT","SOLUSDT"]',
-    ),
+    saved
+      .map((id) =>
+        assets[id] ? id : symbols.find((k) => assets[k].symbol === id),
+      )
+      .filter(Boolean),
   )
   for (const s of symbols) {
     format[s] = new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: assets[s],
-      maximumFractionDigits: assets[s],
+      minimumFractionDigits: assets[s].precision,
+      maximumFractionDigits: assets[s].precision,
     })
     const row = document.createElement('div')
     row.className = 'row'
+    row.title = s
     row.innerHTML =
       '<div class="coin">' +
       img(s) +
       base(s) +
-      '<small>/USDT</small><svg viewBox="0 0 94 26"><polyline stroke-width="2.4" fill="none" stroke="currentColor"/></svg></div><span>—</span><span>—</span>'
+      '<small>' +
+      (multiple ? assets[s].feed : '/' + assets[s].quote) +
+      '</small><svg viewBox="0 0 94 26"><polyline stroke-width="2.4" fill="none" stroke="currentColor"/></svg></div><span>—</span><span>—</span>'
     row.onclick = () => connect(s, frame)
     nodes[s] = row
   }
@@ -190,15 +200,18 @@ async function run() {
     input.oninput = () => {
       box.replaceChildren()
       for (const s of symbols.filter((s) =>
-        s.includes(input.value.trim().toUpperCase().replace('/', '')),
+        s
+          .toUpperCase()
+          .includes(input.value.trim().toUpperCase().replace('/', '')),
       )) {
         const row = document.createElement('div')
         row.className = 'result'
         row.innerHTML =
           '<button>' +
           img(s) +
-          base(s) +
-          '/USDT</button><button title="切换自选"></button>'
+          pair(s) +
+          (multiple ? ' · ' + assets[s].feed : '') +
+          '</button><button title="切换自选"></button>'
         row.firstChild.onclick = () => {
           dialog.close()
           connect(s, frame)
@@ -236,11 +249,14 @@ async function run() {
     $('last').textContent = format[s].format(q.price)
     $('last').className = $('change').className = cls
     $('change').textContent = pct(q.change)
-    $('high').textContent = format[s].format(q.high)
-    $('low').textContent = format[s].format(q.low)
-    $('amount').textContent = q.volume.toLocaleString('en-US', {
-      maximumFractionDigits: 0,
-    })
+    $('high').textContent = q.high == null ? '—' : format[s].format(q.high)
+    $('low').textContent = q.low == null ? '—' : format[s].format(q.low)
+    $('amount').textContent =
+      q.volume == null
+        ? '—'
+        : q.volume.toLocaleString('en-US', {
+            maximumFractionDigits: 0,
+          })
     document.title = $('last').textContent + ' ' + s + ' · Pulse'
   }
   const detail = $('detail')
@@ -272,7 +288,9 @@ async function run() {
         '<div class="depth"><span></span><span></span><span></span></div>'
       detail.innerHTML =
         row.repeat(5) +
-        '<div class="middle"><span></span><small>USDT</small></div>' +
+        '<div class="middle"><span></span><small>' +
+        assets[symbol].quote +
+        '</small></div>' +
         row.repeat(5)
     }
     function write(node, value) {
@@ -304,11 +322,18 @@ async function run() {
   }
   function switchTab(id) {
     tab = id
+    if (!assets[symbol].channels.length) {
+      $('labels').textContent = '该行情源仅提供价格和 K 线'
+      detail.replaceChildren()
+      return
+    }
     if (socket?.readyState === 1) socket.send(tab)
     for (const k of ['book', 'trades'])
       $(k).classList.toggle('active', tab === k)
     $('labels').innerHTML =
-      '<span>价格 (USDT)</span><span>数量 (' +
+      '<span>价格 (' +
+      assets[symbol].quote +
+      ')</span><span>数量 (' +
       base(symbol) +
       ')</span><span>' +
       (tab === 'book' ? '累计 (' + base(symbol) + ')' : '时间') +
@@ -329,6 +354,8 @@ async function run() {
   }
   function connect(s, f, force = false) {
     document.body.classList.remove('show')
+    const a = assets[s]
+    if (!a.frames.includes(f)) f = a.frames[0]
     if (!force && socket && symbol === s && frame === f) return
     socket?.close()
     nodes[symbol].classList.remove('selected')
@@ -337,7 +364,13 @@ async function run() {
     frame = f
     nodes[s].classList.add('selected')
     $(f).classList.add('active')
-    $('pair').innerHTML = img(s) + base(s) + '/USDT'
+    for (const key of frames) $(key).hidden = !a.frames.includes(key)
+    $('source').textContent = a.label
+    $('currency').textContent = a.quote
+    $('book').hidden = !a.channels.includes('book')
+    $('trades').hidden = !a.channels.includes('trade')
+    if ($(tab).hidden) tab = a.channels.includes('trade') ? 'trades' : 'book'
+    $('pair').innerHTML = img(s) + pair(s)
     $('pair').append(createElement(ChevronDown))
     for (const id of ['last', 'change', 'high', 'low', 'amount'])
       $(id).textContent = '—'
@@ -345,13 +378,13 @@ async function run() {
     book = null
     trades = []
     switchTab(tab)
-    chart.change(s, names[f], assets[s])
+    chart.change(a.symbol, names[f], a.precision)
     status(false)
     const ws = (socket = new WebSocket(
       (location.protocol === 'https:' ? 'wss://' : 'ws://') +
         location.host +
         '/stream?symbol=' +
-        s +
+        encodeURIComponent(s) +
         '&frame=' +
         f,
     ))

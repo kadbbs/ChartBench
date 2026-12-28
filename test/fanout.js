@@ -1,12 +1,14 @@
 import { WebSocket, WebSocketServer } from 'ws'
 import { once } from 'node:events'
-import { Hub } from '../market/hub.js'
+import { Gateway } from '../gateway.js'
+import { Engine } from '../market/engine.js'
 const count = Number(process.argv[2] || 100)
 const rounds = Number(process.argv[3] || 500)
 let emit
 const bar = { time: 1, open: 100, low: 99, high: 110, close: 101, volume: 23 }
 const source = {
   intervals: ['1H'],
+  channels: ['book', 'trade'],
   connect(cb) {
     emit = cb
     return () => {}
@@ -18,9 +20,18 @@ const source = {
     return []
   },
 }
-const hub = new Hub(source, { BTC: 2 })
+const hub = new Gateway(
+  new Engine([
+    {
+      source,
+      venue: 'A',
+      market: 'SPOT',
+      products: [{ symbol: 'BTC', base: 'BTC', quote: 'USD', precision: 2 }],
+    },
+  ]),
+)
 const server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
-server.on('connection', (ws) => hub.join(ws, 'BTC', '1H'))
+server.on('connection', (ws) => hub.join(ws, 'A:SPOT:BTC', '1H'))
 await once(server, 'listening')
 const times = []
 let received = 0,

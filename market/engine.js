@@ -1,0 +1,292 @@
+import { EventEmitter } from 'node:events'
+import { Series, depth, spark } from './indicators.js'
+
+export const seconds = {
+  '1m': 60,
+  '5m': 300,
+  '15m': 900,
+  '30m': 1800,
+  '1H': 3600,
+  '4H': 14400,
+  '1Dutc': 86400,
+}
+
+// Each tick carries incremental base size, never a cumulative session total.
+function aggregate(group, tick) {
+  const span = seconds[group.frame]
+  const time = Math.floor(tick.ts / (span * 1000)) * span
+  const prev = group.current
+  if (prev && time < prev.time) return
+  const price = tick.price
+  group.current =
+    prev?.time === time
+      ? {
+          time,
+          open: prev.open,
+          high: Math.max(prev.high, price),
+          low: Math.min(prev.low, price),
+          close: price,
+          volume: prev.volume + (tick.size ?? 0),
+        }
+      : {
+          time,
+          open: price,
+          high: price,
+          low: price,
+          close: price,
+          volume: tick.size ?? 0,
+        }
+  return group.current
+}
+
+export class Engine extends EventEmitter {
+  instruments = new Map()
+  feeds = new Map()
+  states = new Map()
+  constructor(configs) {
+    super()
+    for (const config of configs) this.register(config)
+  }
+  register({ source, venue, market, label, products }) {
+    const key = venue + ':' + market
+    if (this.feeds.has(key)) throw Error('Duplicate feed ' + key)
+    const frames = source.intervals ?? Object.keys(seconds)
+    if (!frames.length || frames.some((f) => !Object.hasOwn(seconds, f)))
+      throw Error('Unsupported intervals')
+    const feed = { key, source, online: false, states: new Map(), frames }
+    this.feeds.set(key, feed)
+    for (const { symbol, base, quote, precision } of products) {
+      const id = key + ':' + symbol
+      if (
+        this.instruments.has(id) ||
+        ![venue, market, symbol, base, quote].every(
+          (v) => typeof v === 'string' && /^[A-Za-z0-9._/-]+$/.test(v),
+        ) ||
+        !Number.isInteger(precision) ||
+        precision < 0 ||
+        precision > 12
+      )
+        throw Error('Invalid instrument ' + id)
+      const instrument = {
+        id,
+        symbol,
+        base,
+        quote,
+        precision,
+        label: label || key,
+        feed: key,
+        frames,
+        channels: source.channels ?? [],
+      }
+      this.instruments.set(id, instrument)
+      const state = {
+        id,
+        feed,
+        symbol,
+        groups: new Map(),
+        trades: [],
+        refs: new Map(),
+      }
+      this.states.set(id, state)
+      feed.states.set(symbol, state)
+    }
+    feed.control = source.connect((kind, symbol, value) =>
+      this.receive(feed, kind, symbol, value),
+    )
+    for (const m of feed.states.values()) {
+      this.emit('instrument', this.instruments.get(m.id))
+      this.group(m.id, frames.includes('1H') ? '1H' : frames[0], true)
+      feed.control(m.symbol, 'ticker', true)
+    }
+    source
+      .tickers?.([...feed.states.keys()])
+      .then((items) => {
+        for (const tick of items)
+          this.receive(feed, 'ticker', tick.symbol, tick)
+      })
+      .catch((e) => console.warn(key, e.message))
+  }
+  group(id, frame, pinned = false) {
+    const m = this.states.get(id)
+    if (!m?.feed.frames.includes(frame))
+      throw Error('Unknown instrument or frame')
+    if (m.groups.has(frame)) return m.groups.get(frame)
+    const g = { id, frame, m, pinned, queue: [], refs: 0, series: new Series() }
+
+    m.groups.set(frame, g)
+    if (!m.feed.source.tickOnly) {
+      m.feed.control(m.symbol, frame, true)
+      if (m.feed.source.history) this.load(g)
+    }
+    return g
+  }
+  async load(g) {
+    const { m, frame, id } = g
+    const generation = (g.generation = (g.generation ?? 0) + 1)
+    g.loading = true
+    clearTimeout(g.retry)
+    try {
+      const data = await m.feed.source.history(m.symbol, frame)
+      if (generation !== g.generation || g.expired) return
+      const series = new Series()
+      for (const bar of data) series.update(bar)
+      for (const bar of g.queue) series.update(bar)
+      g.series = series
+      g.retryDelay = 1000
+      this.emit(
+        'snapshot',
+        id,
+        frame,
+        series.rows.map((r) => r.out),
+      )
+      if (g.pinned) this.trend(g)
+    } catch (e) {
+      if (generation !== g.generation || g.expired) return
+      console.warn(id, frame, e.message)
+      g.retryDelay = Math.min(60000, (g.retryDelay || 1000) * 2)
+      g.retry = setTimeout(() => this.load(g), g.retryDelay)
+      this.emit('unavailable', id, frame)
+    } finally {
+      if (generation === g.generation) {
+        g.loading = false
+        g.queue = []
+      }
+    }
+  }
+  trend(g) {
+    const m = g.m,
+      end = g.series.rows.at(-1)?.out
+    if (!end) return
+    m.line = spark(g.series.rows.slice(-48).map((r) => r.out.close))
+    if (m.quote) this.emit('quote', m.id, { ...m.quote, line: m.line })
+  }
+  update(g, bar) {
+    if (g.loading) {
+      if (g.queue.at(-1)?.time === bar.time) g.queue.pop()
+      g.queue.push(bar)
+      if (!g.series.rows.length) return
+    }
+    const prev = g.series.rows.at(-1)?.out
+    const out = g.series.update(bar)
+    if (!out) return
+    this.emit('bar', g.id, g.frame, out)
+    if (g.pinned && (prev?.time !== out.time || prev.close !== out.close))
+      this.trend(g)
+  }
+  receive(feed, kind, symbol, value) {
+    if (kind === 'online') {
+      if (feed.online !== value) {
+        feed.online = value
+        this.emit('status', feed.key, value)
+      }
+      return
+    }
+    if (kind === 'resync') {
+      if (feed.source.history && !feed.source.tickOnly)
+        for (const m of feed.states.values())
+          for (const g of m.groups.values()) this.load(g)
+      return
+    }
+    const m = feed.states.get(symbol)
+    if (!m) return
+    const { id } = m
+    if (kind === 'ticker') {
+      if (
+        !Number.isFinite(value.ts) ||
+        !Number.isFinite(value.price) ||
+        value.ts < m.quote?.ts
+      )
+        return
+      this.emit('tick', id, value)
+      const prior = m.quote
+      m.quote = value
+      if (feed.source.tickOnly)
+        for (const g of m.groups.values()) {
+          const bar = aggregate(g, value)
+          if (bar) this.update(g, bar)
+        }
+      if (
+        !prior ||
+        ['price', 'high', 'low', 'volume', 'change'].some(
+          (k) => prior[k] !== value[k],
+        )
+      )
+        this.emit(
+          'quote',
+          id,
+          m.line && !prior ? { ...value, line: m.line } : value,
+        )
+    } else if (kind === 'book') {
+      m.book = depth(value)
+      this.emit('book', id, m.book)
+    } else if (kind === 'trade') {
+      m.trades = [...value, ...m.trades]
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 24)
+      this.emit('trade', id, value, m.trades)
+    } else {
+      const group = m.groups.get(kind)
+      if (group) this.update(group, value)
+    }
+  }
+  detail(id, kind) {
+    const m = this.states.get(id)
+    return kind === 'book' ? { book: m.book } : { trades: m.trades }
+  }
+  isOnline(feed) {
+    return this.feeds.get(feed)?.online ?? false
+  }
+  snapshot(id, frame) {
+    return (
+      this.states
+        .get(id)
+        ?.groups.get(frame)
+        ?.series.rows.map((r) => r.out) ?? []
+    )
+  }
+  quotes() {
+    const result = {}
+    for (const [id, m] of this.states)
+      if (m.quote) result[id] = { ...m.quote, line: m.line }
+    return result
+  }
+  // Shared upstream leases for any consumer, independent of WebSocket lifetimes.
+  retain(id, kind) {
+    const m = this.states.get(id)
+    if (!m) throw Error('Unknown instrument')
+    const isBar = m.feed.frames.includes(kind)
+    const g = isBar ? this.group(id, kind) : null
+    if (g) {
+      clearTimeout(g.expire)
+      g.refs++
+    } else {
+      if (!this.instruments.get(id).channels.includes(kind))
+        throw Error('Unsupported channel')
+      const n = m.refs.get(kind) || 0
+      m.refs.set(kind, n + 1)
+      if (!n) m.feed.control(m.symbol, kind, true)
+    }
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (g) {
+        if (--g.refs === 0 && !g.pinned)
+          g.expire = setTimeout(() => {
+            g.expired = true
+            clearTimeout(g.retry)
+            if (!m.feed.source.tickOnly) m.feed.control(m.symbol, kind, false)
+            m.groups.delete(kind)
+          }, 30000).unref()
+      } else {
+        const n = m.refs.get(kind) - 1
+        m.refs.set(kind, n)
+        if (!n) {
+          m.feed.control(m.symbol, kind, false)
+          if (kind === 'book') m.book = null
+          else m.trades = []
+        }
+      }
+    }
+  }
+}

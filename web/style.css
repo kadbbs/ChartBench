@@ -560,3 +560,14 @@ input[type='search'] {
     margin: 0;
   }
 }
+.coin {
+  min-width: 0;
+}
+.coin small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.coin svg {
+  flex-shrink: 0;
+}
