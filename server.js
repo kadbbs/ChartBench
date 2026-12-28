@@ -6,6 +6,8 @@ import { sources } from './market/config.js'
 import { Engine } from './market/engine.js'
 import { Gateway } from './gateway.js'
 
+import { Sessions } from './tq-sessions.js'
+const sessions = new Sessions()
 const engine = new Engine(sources())
 const hub = new Gateway(engine)
 const files = new Map()
@@ -13,19 +15,31 @@ for (const [path, file, type] of [
   ['/', 'web/index.html', 'text/html'],
   ['/app.js', 'dist/app.js', 'text/javascript'],
   ['/style.css', 'web/style.css', 'text/css'],
-  ['/config', null, 'application/json'],
 ]) {
-  const raw = file
-    ? readFileSync(file)
-    : Buffer.from(
-        JSON.stringify({
-          assets: Object.fromEntries(engine.instruments),
-        }),
-      )
+  const raw = readFileSync(file)
   files.set(path, { raw, gzip: gzipSync(raw), type })
 }
 
 const server = http.createServer((req, res) => {
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  if (req.url === '/tq/login' || req.url === '/tq/logout')
+    return sessions.handle(req, res)
+  if (req.url === '/config' || req.url === '/config?tq') {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Type', 'application/json')
+    const session = sessions.get(req)
+    const active = req.url === '/config?tq' && session
+    return res.end(
+      JSON.stringify({
+        assets: Object.fromEntries(
+          active ? session.gateway.engine.instruments : engine.instruments,
+        ),
+        loggedIn: !!session,
+        tq: !!active,
+      }),
+    )
+  }
   const file = files.get(req.url.split('?')[0])
   if (!file) {
     res.writeHead(404)
@@ -44,6 +58,8 @@ wss.on('connection', (ws, req) => {
   ws.on('error', () => ws.terminate())
   ws.on('pong', () => (ws.alive = true))
   const query = new URL(req.url, 'http://localhost').searchParams
+  if (query.get('symbol')?.startsWith('TQ:'))
+    return sessions.join(ws, req, query.get('symbol'), query.get('frame'))
   hub.join(ws, query.get('symbol'), query.get('frame'))
 })
 setInterval(() => {

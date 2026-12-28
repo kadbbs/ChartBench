@@ -71,3 +71,26 @@ npm run browser
 单进程内存缓存，每组最多 600 根，实际历史长度受交易所返回限制。没有历史数据库、逐笔留存、交易下单或多实例同步。自选保存在浏览器本地。绘图仅用于当前视图，切换或重新连接会清除，图表导出仅包含图表画布。断线时界面会标识数据可能延迟。
 
 图表使用 [TradingView Lightweight Charts™](https://www.tradingview.com/) Copyright (c) 2026 TradingView, Inc.，Apache-2.0。图标来自 Lucide 和 cryptocurrency-icons。
+
+## 天勤期货行情
+
+Bitget 仍是默认行情源。天勤通过独立的 Python 进程使用 [TqSdk](https://tqsdk-python.readthedocs.io/en/latest/demo/base.html)，需要快期账号、对应品种的行情权限和能连接天勤的网络。仅查询行情，不接期货资金账号。请先阅读[天勤免责声明](https://www.shinnytech.com/blog/disclaimer/)。
+
+在 Linux 上使用 Python 3.12。首次安装可执行以下命令。
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install -r requirements.txt
+npm ci
+npm start
+```
+
+已有虚拟环境可设置 TQ_PYTHON 为解释器绝对路径。默认使用 .venv/bin/python。只看 Bitget 时无需安装 Python 依赖。
+
+1. 打开 http://127.0.0.1:3000 ，点击右上角「天勤登录」，输入快期用户名和密码，填写 1 至 12 个合约。合约代码区分大小写，可填 KQ.m@SHFE.rb 等主连或有效的具体合约。支持 SHFE、INE、DCE、CZCE、GFEX、CFFEX。
+2. 登录后显示当日涨跌幅（相对昨结算）、日内高低、成交额、按权限返回的买卖盘及原生 K 线。周期支持 1、5、15、30 分钟、1 小时和日线。日线采用天勤交易日，沿用系统日线键 1Dutc，非 UTC 自然日。未提供逐笔成交。
+3. 点击顶部「天勤」可以切回 Bitget、更换账号或合约、退出。切换行情源会保留会话，退出会终止该会话的 Python 子进程。更换合约时需重新输入密码。浏览器通过 HttpOnly、SameSite=Strict 的随机会话 Cookie 关联服务端内存会话。同一浏览器配置中的标签页共享登录，最长 8 小时，服务重启需重新登录。最多 8 个会话，同时最多 2 个登录请求。
+4. 默认只允许回环地址的同源登录。远程访问可用 SSH 本地端口转发，或配置 HTTPS 反向代理，保留原始 Host、Origin 和 WebSocket Upgrade，并为后端设置 PUBLIC_ORIGIN=https://你的域名（不带尾部斜杠）。后端仅在可信网络内监听，代理需关闭请求体和 Cookie 日志，限制登录频率。请勿通过局域网明文 HTTP 提交账号密码。
+5. 密码经 POST 请求体和子进程标准输入交给 TqAuth，应用不将其写入配置、浏览器存储、命令行或日志。SDK 认证对象在会话内保留于进程内存。TqSdk 的 wait_update 阻塞等待事件，异步监听数据变化，行情变更通过管道推送给 Node 引擎。
+
+运行 npm run tianqin 可用 Playwright 和本地 SDK 替身验证登录失败、登录成功、跨浏览器隔离、切换行情源及退出。替身只在专用测试进程中载入，无需真实账号。真实账号的鉴权和行情权限需在实际网络下验证。

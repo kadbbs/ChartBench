@@ -47,6 +47,16 @@ export class Engine extends EventEmitter {
     super()
     for (const config of configs) this.register(config)
   }
+  dispose() {
+    this.disposed = true
+    for (const m of this.states.values())
+      for (const g of m.groups.values()) {
+        g.expired = true
+        clearTimeout(g.retry)
+        clearTimeout(g.expire)
+      }
+    this.removeAllListeners()
+  }
   register({ source, venue, market, label, products }) {
     const key = venue + ':' + market
     if (this.feeds.has(key)) throw Error('Duplicate feed ' + key)
@@ -60,7 +70,7 @@ export class Engine extends EventEmitter {
       if (
         this.instruments.has(id) ||
         ![venue, market, symbol, base, quote].every(
-          (v) => typeof v === 'string' && /^[A-Za-z0-9._/-]+$/.test(v),
+          (v) => typeof v === 'string' && /^[A-Za-z0-9@._/-]+$/.test(v),
         ) ||
         !Number.isInteger(precision) ||
         precision < 0 ||
@@ -271,7 +281,7 @@ export class Engine extends EventEmitter {
       if (released) return
       released = true
       if (g) {
-        if (--g.refs === 0 && !g.pinned)
+        if (--g.refs === 0 && !g.pinned && !this.disposed)
           g.expire = setTimeout(() => {
             g.expired = true
             clearTimeout(g.retry)

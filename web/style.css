@@ -571,3 +571,83 @@ input[type='search'] {
 .coin svg {
   flex-shrink: 0;
 }
+#tq {
+  color: #90b5ff;
+  background: #417df01c;
+  border: 1px solid #446ba65e;
+  padding: 0 12px;
+}
+#tq-form label {
+  display: grid;
+  gap: 7px;
+  height: auto;
+  margin-bottom: 14px;
+  grid-template-columns: 1fr;
+}
+#tq-form input,
+#tq-form textarea {
+  font: inherit;
+  color: inherit;
+  border-radius: 6px;
+  border: 1px solid #364154;
+  background: var(--base);
+  padding: 10px;
+  resize: vertical;
+  line-height: 1.5;
+}
+#tq-form small,
+#tq-form p {
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 12px;
+}
+#tq-form a {
+  color: var(--blue);
+}
+#tq-form [role='alert'],
+#logout {
+  color: var(--down);
+}
+#tq-form button {
+  margin-top: 15px;
+  width: 100%;
+  background: #356ceb;
+  color: white;
+  height: 38px;
+}
+#tq-form button:disabled {
+  opacity: 0.6;
+}
+#tq-menu {
+  display: grid;
+  gap: 6px;
+}
+#tq-menu button {
+  height: 38px;
+  background: #ffffff08;
+}
+@media (max-width: 1160px) {
+  header strong {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  .stat.extra {
+    display: none;
+  }
+}
+@media (max-width: 550px) {
+  #tq {
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  header .stat:not(.extra) {
+    display: none;
+  }
+  #pair {
+    gap: 4px;
+  }
+  #pair img {
+    width: 22px;
+  }
+}

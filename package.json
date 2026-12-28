@@ -7,7 +7,8 @@
     "build": "esbuild web/main.js --bundle --minify --outfile=dist/app.js --loader:.svg=dataurl",
     "start": "npm run build && node server.js",
     "bench": "node test/fanout.js",
-    "browser": "node test/browser.js"
+    "browser": "node test/browser.js",
+    "tianqin": "npm run build && node test/tianqin.js"
   },
   "dependencies": {
     "cryptocurrency-icons": "^0.18.1",

@@ -27,14 +27,27 @@ import {
   Star,
   createElement,
 } from 'lucide'
+import { setupTianqin, changingSession } from './tianqin.js'
 import { graph } from './chart.js'
 const icons = { btc, eth, sol, bnb, xrp, doge, ada, avax, link, dot, ltc, trx }
 const $ = (id) => document.getElementById(id)
-let assets
+let assets, tq
 const base = (s) => assets[s].base
-const pair = (s) => base(s) + '/' + assets[s].quote
+const pair = (s) =>
+  tq
+    ? assets[s].symbol.replace('KQ.m@', '') +
+      (assets[s].symbol.startsWith('KQ.m@') ? ' 主连' : '')
+    : base(s) + '/' + assets[s].quote
+const tqLabel = (s) => {
+  const code = assets[s].symbol
+  return (
+    ' ' +
+    code.replace('KQ.m@', '').split('.')[0] +
+    (code.startsWith('KQ.m@') ? ' 主连' : '')
+  )
+}
 const img = (s) =>
-  !icons[base(s).toLowerCase()]
+  tq || !icons[base(s).toLowerCase()]
     ? ''
     : '<img alt="" src="' +
       icons[base(s).toLowerCase()].replaceAll('"', '%22') +
@@ -114,7 +127,14 @@ for (const id of ['settings', 'ind'])
     }
   }
 async function run() {
-  assets = (await fetch('/config').then((r) => r.json())).assets
+  const requested = new URLSearchParams(location.search).get('market') === 'tq'
+  const config = await fetch(requested ? '/config?tq' : '/config').then((r) =>
+    r.json(),
+  )
+  assets = config.assets
+  tq = config.tq
+  setupTianqin(config, modal)
+  const starKey = tq ? 'tq-stars' : 'stars'
   const frames = [...new Set(Object.values(assets).flatMap((a) => a.frames))]
   const multiple = new Set(Object.values(assets).map((a) => a.feed)).size > 1
   const symbols = Object.keys(assets),
@@ -133,7 +153,7 @@ async function run() {
     sort = '',
     direction = -1
   const saved =
-    JSON.parse(localStorage.getItem('stars') || 'null') ?? symbols.slice(0, 3)
+    JSON.parse(localStorage.getItem(starKey) || 'null') ?? symbols.slice(0, 3)
   const stars = new Set(
     saved
       .map((id) =>
@@ -154,7 +174,7 @@ async function run() {
       img(s) +
       base(s) +
       '<small>' +
-      (multiple ? assets[s].feed : '/' + assets[s].quote) +
+      (tq ? tqLabel(s) : multiple ? assets[s].feed : '/' + assets[s].quote) +
       '</small><svg viewBox="0 0 94 26"><polyline stroke-width="2.4" fill="none" stroke="currentColor"/></svg></div><span>—</span><span>—</span>'
     row.onclick = () => connect(s, frame)
     nodes[s] = row
@@ -190,10 +210,10 @@ async function run() {
       list()
     }
   function search() {
-    modal('搜索交易对')
+    modal(tq ? '搜索合约' : '搜索交易对')
     const input = document.createElement('input')
     input.type = 'search'
-    input.placeholder = '搜索币种或交易对'
+    input.placeholder = tq ? '搜索合约或交易所' : '搜索币种或交易对'
     const box = document.createElement('div')
     $('body').append(input, box)
     input.focus()
@@ -222,7 +242,7 @@ async function run() {
         b.onclick = () => {
           if (stars.has(s)) stars.delete(s)
           else stars.add(s)
-          localStorage.setItem('stars', JSON.stringify([...stars]))
+          localStorage.setItem(starKey, JSON.stringify([...stars]))
           b.classList.toggle('star', stars.has(s))
           list()
         }
@@ -309,8 +329,8 @@ async function run() {
         )
         node.children[0].className = cls
         write(node.children[0], fmt(r.price))
-        write(node.children[1], r.size.toFixed(6))
-        write(node.children[2], r.total.toFixed(6))
+        write(node.children[1], r.size.toFixed(tq ? 0 : 6))
+        write(node.children[2], r.total.toFixed(tq ? 0 : 6))
       }
     }
     levels(book.asks, 0, 'down')
@@ -334,9 +354,9 @@ async function run() {
       '<span>价格 (' +
       assets[symbol].quote +
       ')</span><span>数量 (' +
-      base(symbol) +
+      (tq ? '手' : base(symbol)) +
       ')</span><span>' +
-      (tab === 'book' ? '累计 (' + base(symbol) + ')' : '时间') +
+      (tab === 'book' ? '累计 (' + (tq ? '手' : base(symbol)) + ')' : '时间') +
       '</span>'
     renderBook()
   }
@@ -350,7 +370,11 @@ async function run() {
   }
   function status(online) {
     $('state').className = online ? 'up' : 'down'
-    $('state').textContent = online ? '实时行情' : '连接中 · 数据可能延迟'
+    $('state').textContent = online
+      ? tq
+        ? '天勤已连接'
+        : '实时行情'
+      : '连接中 · 数据可能延迟'
   }
   function connect(s, f, force = false) {
     document.body.classList.remove('show')
@@ -438,9 +462,13 @@ async function run() {
         requestAnimationFrame(draw)
       }
     }
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (socket !== ws) return
       status(false)
+      if (event.code === 4401) {
+        if (!changingSession) location.replace('/')
+        return
+      }
       setTimeout(() => {
         if (socket === ws) connect(s, f, true)
       }, 1500)
