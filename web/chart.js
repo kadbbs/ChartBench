@@ -1,0 +1,419 @@
+import {
+  createChart,
+  CandlestickSeries,
+  LineSeries,
+  HistogramSeries,
+  CrosshairMode,
+} from 'lightweight-charts'
+import {
+  createElement,
+  Crosshair,
+  TrendingUp,
+  Minus,
+  Square,
+  MoveUpRight,
+  Undo2,
+  Eye,
+  Trash2,
+  Type,
+} from 'lucide'
+const el = (id) => document.getElementById(id)
+const up = '#21c4a0',
+  down = '#fa526b',
+  grid = '#1f2632'
+const colors = {
+  ma7: '#f4bb54',
+  ma25: '#aa8aff',
+  ma99: '#549cff',
+  dif: '#ffae4b',
+  dea: '#599aff',
+}
+const clock = (t) =>
+  new Date((t + 28800) * 1000).toISOString().slice(0, 16).replace('T', ' ')
+export function graph() {
+  const chart = createChart(el('chart'), {
+    autoSize: true,
+    layout: {
+      background: { color: '#10141c' },
+      textColor: '#96a2b7',
+      fontSize: 11,
+      panes: {
+        separatorColor: '#303747',
+        separatorHoverColor: '#527bbc',
+        enableResize: true,
+      },
+    },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    crosshair: { mode: CrosshairMode.Normal },
+    localization: { timeFormatter: clock },
+    rightPriceScale: {
+      borderColor: '#272e3b',
+      minimumWidth: 68,
+      scaleMargins: { top: 0.18, bottom: 0.08 },
+    },
+    timeScale: {
+      timeVisible: true,
+      borderColor: '#272e3b',
+      barSpacing: 9,
+      rightOffset: 6,
+      tickMarkFormatter: (t, type) =>
+        type >= 3 ? clock(t).slice(11) : clock(t).slice(5, 10),
+    },
+  })
+  const plain = {
+    lastValueVisible: false,
+    priceLineVisible: false,
+    crosshairMarkerVisible: false,
+  }
+  const candle = chart.addSeries(CandlestickSeries, {
+    upColor: up,
+    downColor: down,
+    wickUpColor: up,
+    wickDownColor: down,
+    borderVisible: false,
+  })
+  const line = chart.addSeries(LineSeries, {
+    visible: false,
+    color: '#6194ff',
+    lineWidth: 2,
+  })
+  const series = {}
+  for (const key of ['ma7', 'ma25', 'ma99'])
+    series[key] = chart.addSeries(LineSeries, {
+      ...plain,
+      color: colors[key],
+      lineWidth: 1,
+    })
+  series.volume = chart.addSeries(
+    HistogramSeries,
+    { ...plain, priceFormat: { type: 'volume' } },
+    1,
+  )
+  series.macd = chart.addSeries(HistogramSeries, plain, 2)
+  for (const key of ['dif', 'dea'])
+    series[key] = chart.addSeries(
+      LineSeries,
+      { ...plain, color: colors[key], lineWidth: 1 },
+      2,
+    )
+  const panes = chart.panes()
+  panes.forEach((p, i) => p.setStretchFactor([64, 16, 20][i]))
+  let symbol,
+    frame,
+    precision,
+    head,
+    hover,
+    rows = new Map(),
+    mode = false
+  const visible = { ma: true, vol: true, macd: true, grid: true }
+  function text(b) {
+    if (!b) return
+    const f = (v) => v?.toFixed(precision) ?? '—'
+    const cls = b.close >= b.open ? 'up' : 'down'
+    const tag = (k) =>
+      '<span style="color:' +
+      colors[k] +
+      '">' +
+      k.toUpperCase() +
+      ' ' +
+      f(b[k]) +
+      '</span>'
+    el('legend').innerHTML =
+      '<b>' +
+      symbol +
+      ' · ' +
+      frame +
+      '　</b>' +
+      ['open', 'high', 'low', 'close']
+        .map(
+          (k, i) =>
+            '开高低收'[i] + ' <span class="' + cls + '">' + f(b[k]) + '</span>',
+        )
+        .join('') +
+      '<span class="' +
+      cls +
+      '">' +
+      (b.change > 0 ? '+' : '') +
+      b.change.toFixed(2) +
+      '%</span>' +
+      (visible.ma ? '<br>' + ['ma7', 'ma25', 'ma99'].map(tag).join('') : '')
+    el('vol').innerHTML =
+      '成交量 <span class="' +
+      cls +
+      '">' +
+      b.volume.toLocaleString('en-US', { maximumFractionDigits: 3 }) +
+      '</span>'
+    el('macd').innerHTML =
+      'MACD (12, 26, 9)　' +
+      tag('dif') +
+      tag('dea') +
+      '<span class="' +
+      (b.macd >= 0 ? 'up' : 'down') +
+      '">' +
+      f(b.macd) +
+      '</span>'
+  }
+  chart.subscribeCrosshairMove((e) => {
+    const b = rows.get(e.time)
+    if (b !== hover) {
+      hover = b
+      text(b || head)
+    }
+  })
+  function position() {
+    el('vol').style.top = panes[0].getHeight() + 6 + 'px'
+    el('macd').style.top =
+      panes[0].getHeight() + panes[1].getHeight() + 7 + 'px'
+    paint()
+  }
+  const observer = new ResizeObserver(position)
+  panes.forEach((p) => {
+    if (p.getHTMLElement()) observer.observe(p.getHTMLElement())
+  })
+  const ts = chart.timeScale()
+  function reset() {
+    chart.priceScale('right').applyOptions({ autoScale: true })
+    ts.applyOptions({ barSpacing: 9, rightOffset: 6 })
+    ts.scrollToPosition(6, false)
+  }
+  function apply(data, full) {
+    const put = (s, convert) =>
+      full
+        ? s.setData(data.map(convert))
+        : data.forEach((b) => s.update(convert(b)))
+    if (full) {
+      rows.clear()
+      hover = null
+    }
+    for (const b of data) {
+      rows.set(b.time, b)
+      head = b
+    }
+    put(candle, (b) => b)
+    put(line, (b) => ({ time: b.time, value: b.close }))
+    for (const [k, s] of Object.entries(series))
+      put(s, (b) => {
+        const point = { time: b.time, value: b[k] }
+        if (k === 'volume') point.color = (b.close >= b.open ? up : down) + '9c'
+        if (k === 'macd') point.color = (b.macd >= 0 ? up : down) + 'c0'
+        return point
+      })
+    if (full) {
+      reset()
+      requestAnimationFrame(position)
+    }
+    if (!hover || hover.time === head.time) text(head)
+    if (rows.size > 1200) {
+      const keep = Array.from(rows.values()).slice(-600)
+      apply(keep, true)
+    }
+    el('loading').hidden = true
+  }
+  const svg = el('draw'),
+    tools = el('tools')
+  let shapes = [],
+    start,
+    tool = 0,
+    hidden = false,
+    preview
+  function point(e) {
+    return {
+      x: ts.coordinateToLogical(e.offsetX),
+      y: candle.coordinateToPrice(e.offsetY),
+    }
+  }
+  function paint() {
+    if (hidden || (!shapes.length && !preview)) {
+      svg.replaceChildren()
+      return
+    }
+    svg.innerHTML = [...shapes, preview]
+      .filter(Boolean)
+      .map(({ a, b, k, label }) => {
+        const x = ts.logicalToCoordinate(a.x),
+          y = candle.priceToCoordinate(a.y),
+          u = ts.logicalToCoordinate(b.x),
+          v = candle.priceToCoordinate(b.y)
+        if ([x, y, u, v].includes(null)) return ''
+        const style = 'stroke="#6298ff" stroke-width="1.6"'
+        if (k === 5)
+          return (
+            '<text x="' +
+            x +
+            '" y="' +
+            y +
+            '" fill="#8cb6ff" font-size="16">' +
+            label +
+            '</text>'
+          )
+        if (k === 3)
+          return (
+            '<rect ' +
+            style +
+            ' x="' +
+            Math.min(x, u) +
+            '" y="' +
+            Math.min(y, v) +
+            '" width="' +
+            Math.abs(u - x) +
+            '" height="' +
+            Math.abs(v - y) +
+            '" fill="#548aff25"/>'
+          )
+        const angle = Math.atan2(v - y, u - x)
+        return (
+          '<line ' +
+          style +
+          ' x1="' +
+          (k === 2 ? 0 : x) +
+          '" y1="' +
+          y +
+          '" x2="' +
+          (k === 2 ? '100%' : u) +
+          '" y2="' +
+          (k === 2 ? y : v) +
+          '"/>' +
+          (k === 4
+            ? '<path d="M-10 -5L0 0L-10 5" fill="none" ' +
+              style +
+              ' transform="translate(' +
+              u +
+              ' ' +
+              v +
+              ') rotate(' +
+              (angle * 180) / Math.PI +
+              ')"/>'
+            : '')
+        )
+      })
+      .join('')
+  }
+  function select(k) {
+    start = preview = null
+    tool = k
+    tools
+      .querySelectorAll('button')
+      .forEach((b, i) =>
+        b.classList.toggle('active', i === k || (i === 7 && hidden)),
+      )
+    svg.style.pointerEvents = k ? 'all' : 'none'
+    svg.style.height = panes[0].getHeight() + 'px'
+    svg.style.cursor = 'crosshair'
+    paint()
+  }
+  ;[
+    Crosshair,
+    TrendingUp,
+    Minus,
+    Square,
+    MoveUpRight,
+    Type,
+    Undo2,
+    Eye,
+    Trash2,
+  ].forEach((icon, i) => {
+    const b = document.createElement('button')
+    b.title = [
+      '十字光标',
+      '趋势线',
+      '水平线',
+      '矩形',
+      '箭头',
+      '文字',
+      '撤销',
+      '隐藏 / 显示',
+      '清除绘图',
+    ][i]
+    b.append(createElement(icon))
+    if (i === 1 || i === 6) tools.append(document.createElement('i'))
+    tools.append(b)
+    b.onclick = () => {
+      if (i === 6) shapes.pop()
+      if (i === 7) hidden = !hidden
+      if (i === 8) shapes = []
+      if (i < 6) hidden = false
+      select(i < 6 ? i : 0)
+    }
+  })
+  svg.onclick = (e) => {
+    if (!head) return
+    const b = point(e)
+    if (!start && tool !== 2 && tool !== 5) {
+      start = b
+      return
+    }
+    const label = tool === 5 ? prompt('输入标注')?.replace(/[<>&]/g, '') : null
+    if (tool !== 5 || label) shapes.push({ a: start || b, b, k: tool, label })
+    select(0)
+  }
+  svg.onpointermove = (e) => {
+    if (start) {
+      preview = { a: start, b: point(e), k: tool }
+      paint()
+    }
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') select(0)
+  })
+  ts.subscribeVisibleLogicalRangeChange(paint)
+  el('plot').addEventListener('pointermove', () => {
+    if (shapes.length) requestAnimationFrame(paint)
+  })
+  el('plot').addEventListener('wheel', () => {
+    if (shapes.length) requestAnimationFrame(paint)
+  })
+  select(0)
+  return {
+    apply,
+    reset,
+    visible,
+    change(s, t, p) {
+      symbol = s
+      frame = t
+      precision = p
+      shapes = []
+      select(0)
+      head = hover = null
+      rows.clear()
+      for (const item of [candle, line, ...Object.values(series)]) {
+        item.setData([])
+        if (item !== series.volume)
+          item.applyOptions({
+            priceFormat: { type: 'price', precision: p, minMove: 10 ** -p },
+          })
+      }
+      for (const id of ['legend', 'vol', 'macd']) el(id).textContent = ''
+      el('loading').hidden = false
+      el('loading').textContent = '正在获取行情…'
+    },
+    switchKind() {
+      mode = !mode
+      candle.applyOptions({ visible: !mode })
+      line.applyOptions({ visible: mode })
+      return mode
+    },
+    toggle(k, value) {
+      visible[k] = value
+      for (const key of ['ma7', 'ma25', 'ma99'])
+        series[key].applyOptions({ visible: visible.ma })
+      panes[1].setVisible(visible.vol)
+      panes[2].setVisible(visible.macd)
+      el('vol').hidden = !visible.vol
+      el('macd').hidden = !visible.macd
+      chart.applyOptions({
+        grid: {
+          vertLines: { visible: visible.grid },
+          horzLines: { visible: visible.grid },
+        },
+      })
+      requestAnimationFrame(position)
+      text(head)
+    },
+    save() {
+      const a = document.createElement('a')
+      a.href = chart.takeScreenshot().toDataURL()
+      a.download = symbol + '-' + frame + '.png'
+      a.click()
+    },
+  }
+}

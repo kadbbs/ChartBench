@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Pulse · 行情终端</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg viewBox="0 0 36 32" width="34">
+          <path fill="#477fff" d="M0 23 12 3h9L9 23z" />
+          <path fill="#78a6ff" d="M10 29 25 4l5 8-10 17z" />
+          <path fill="#477fff" d="m24 29 7-12 5 8-3 4z" /></svg
+        >Pulse</strong
+      >
+      <button id="pair" title="搜索交易对"></button>
+      <div id="last">—</div>
+      <div class="stat">24h 涨跌幅<b id="change">—</b></div>
+      <div class="stat extra">24h 最高<b id="high">—</b></div>
+      <div class="stat extra">24h 最低<b id="low">—</b></div>
+      <div class="stat extra">24h 成交额 (USDT)<b id="amount">—</b></div>
+      <div class="grow"></div>
+      <button id="settings" title="图表设置"></button
+      ><button id="fullscreen" title="全屏"></button>
+      <button id="mobile" title="行情列表"></button>
+    </header>
+    <main>
+      <section>
+        <nav>
+          <div id="frames"></div>
+          <i></i><button id="kind" title="切换 K 线 / 折线"></button><i></i
+          ><button id="ind">技术指标</button>
+          <div class="grow"></div>
+          <button id="reset" title="重置视图"></button
+          ><button id="shot" title="保存图表"></button
+          ><button id="expand" title="专注模式"></button>
+        </nav>
+        <div class="workspace">
+          <div id="tools"></div>
+          <div id="plot">
+            <div id="chart"></div>
+            <svg id="draw"></svg>
+            <div id="legend"></div>
+            <div id="vol"></div>
+            <div id="macd"></div>
+            <div id="loading">正在获取行情…</div>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <div class="heading">
+          <button id="all" class="active">行情</button
+          ><button id="fav">自选</button>
+          <div class="grow"></div>
+          <button id="search" title="搜索交易对"></button>
+        </div>
+        <div class="cols">
+          <button id="sortSymbol">交易对</button
+          ><button id="sortPrice">最新价</button
+          ><button id="sortChange">24h 涨跌幅</button>
+        </div>
+        <div id="list"></div>
+        <div class="heading lower">
+          <button id="book" class="active">订单簿</button
+          ><button id="trades">最新成交</button>
+          <div class="grow"></div>
+          <small id="unit"></small>
+        </div>
+        <div id="labels"></div>
+        <div id="detail"></div>
+      </aside>
+    </main>
+    <footer>
+      <span id="state">连接中</span><i></i><span id="source"></span>
+      <div class="grow"></div>
+      <time></time><i></i
+      ><a
+        href="https://www.tradingview.com/"
+        target="_blank"
+        rel="noopener"
+        title="TradingView Lightweight Charts™ Copyright (c) 2026 TradingView, Inc."
+        >Lightweight Charts™</a
+      >
+    </footer>
+    <dialog>
+      <div class="heading">
+        <b id="title"></b>
+        <div class="grow"></div>
+        <button id="close" title="关闭"></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

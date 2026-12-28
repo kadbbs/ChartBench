@@ -1,0 +1,418 @@
+import btc from 'cryptocurrency-icons/svg/color/btc.svg'
+import eth from 'cryptocurrency-icons/svg/color/eth.svg'
+import sol from 'cryptocurrency-icons/svg/color/sol.svg'
+import bnb from 'cryptocurrency-icons/svg/color/bnb.svg'
+import xrp from 'cryptocurrency-icons/svg/color/xrp.svg'
+import doge from 'cryptocurrency-icons/svg/color/doge.svg'
+import ada from 'cryptocurrency-icons/svg/color/ada.svg'
+import avax from 'cryptocurrency-icons/svg/color/avax.svg'
+import link from 'cryptocurrency-icons/svg/color/link.svg'
+import dot from 'cryptocurrency-icons/svg/color/dot.svg'
+import ltc from 'cryptocurrency-icons/svg/color/ltc.svg'
+import trx from 'cryptocurrency-icons/svg/color/trx.svg'
+import {
+  Settings,
+  Maximize,
+  Minimize,
+  PanelRight,
+  Search,
+  ChevronDown,
+  Camera,
+  RotateCcw,
+  ChartCandlestick,
+  ChartLine,
+  ChartSpline,
+  Expand,
+  X,
+  Star,
+  createElement,
+} from 'lucide'
+import { graph } from './chart.js'
+const icons = { btc, eth, sol, bnb, xrp, doge, ada, avax, link, dot, ltc, trx }
+const $ = (id) => document.getElementById(id)
+const base = (s) => s.slice(0, -4)
+const img = (s) =>
+  !icons[base(s).toLowerCase()]
+    ? ''
+    : '<img alt="" src="' +
+      icons[base(s).toLowerCase()].replaceAll('"', '%22') +
+      '">'
+const icon = (id, item) => $(id).replaceChildren(createElement(item))
+const color = (v) => (v >= 0 ? 'up' : 'down')
+const pct = (v) => (v > 0 ? '+' : '') + v.toFixed(2) + '%'
+const time = (ts) => new Date(ts + 28800000).toISOString().slice(11, 19)
+function tick() {
+  document.querySelector('time').textContent = time(Date.now()) + ' (UTC+8)'
+}
+tick()
+setInterval(tick, 1000)
+const names = {
+  '1m': '1分',
+  '5m': '5分',
+  '15m': '15分',
+  '30m': '30分',
+  '1H': '1小时',
+  '4H': '4小时',
+  '1Dutc': '日线',
+}
+const chart = graph()
+const dialog = document.querySelector('dialog')
+function modal(title) {
+  $('title').textContent = title
+  $('body').replaceChildren()
+  dialog.showModal()
+}
+dialog.onclick = (e) => {
+  if (e.target === dialog) dialog.close()
+}
+$('close').onclick = () => dialog.close()
+for (const [id, item] of Object.entries({
+  settings: Settings,
+  fullscreen: Maximize,
+  mobile: PanelRight,
+  search: Search,
+  shot: Camera,
+  kind: ChartCandlestick,
+  reset: RotateCcw,
+  expand: Expand,
+  close: X,
+}))
+  icon(id, item)
+$('ind').prepend(createElement(ChartSpline))
+$('kind').onclick = () =>
+  icon('kind', chart.switchKind() ? ChartLine : ChartCandlestick)
+$('reset').onclick = chart.reset
+$('shot').onclick = chart.save
+$('expand').onclick = () => document.body.classList.toggle('focus')
+$('mobile').onclick = () => document.body.classList.toggle('show')
+$('fullscreen').onclick = () =>
+  document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen()
+document.onfullscreenchange = () =>
+  icon('fullscreen', document.fullscreenElement ? Minimize : Maximize)
+for (const id of ['settings', 'ind'])
+  $(id).onclick = () => {
+    modal(id === 'settings' ? '图表设置' : '技术指标')
+    for (const [key, name] of Object.entries({
+      ma: '移动平均线 MA (7, 25, 99)',
+      vol: '成交量 VOL',
+      macd: 'MACD (12, 26, 9)',
+      grid: '显示网格',
+    })) {
+      if (key === 'grid' && id === 'ind') continue
+      const label = document.createElement('label')
+      label.textContent = name
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = chart.visible[key]
+      input.onchange = () => chart.toggle(key, input.checked)
+      label.append(input)
+      $('body').append(label)
+    }
+  }
+async function run() {
+  const { assets, source, frames } = await fetch('/config').then((r) =>
+    r.json(),
+  )
+  $('source').textContent = source + ' 现货'
+  const symbols = Object.keys(assets),
+    quotes = {},
+    nodes = {},
+    format = {}
+  let symbol = symbols[0],
+    frame = '1H',
+    socket,
+    book,
+    trades = [],
+    tab = 'book',
+    favorites = false,
+    sort = '',
+    direction = -1
+  const stars = new Set(
+    JSON.parse(
+      localStorage.getItem('stars') || '["BTCUSDT","ETHUSDT","SOLUSDT"]',
+    ),
+  )
+  for (const s of symbols) {
+    format[s] = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: assets[s],
+      maximumFractionDigits: assets[s],
+    })
+    const row = document.createElement('div')
+    row.className = 'row'
+    row.innerHTML =
+      '<div class="coin">' +
+      img(s) +
+      base(s) +
+      '<small>/USDT</small><svg viewBox="0 0 94 26"><polyline stroke-width="2.4" fill="none" stroke="currentColor"/></svg></div><span>—</span><span>—</span>'
+    row.onclick = () => connect(s, frame)
+    nodes[s] = row
+  }
+  function list() {
+    const ordered = symbols.filter((s) => !favorites || stars.has(s))
+    if (sort)
+      ordered.sort(
+        (a, b) =>
+          direction *
+          (sort === 'symbol'
+            ? a.localeCompare(b)
+            : (quotes[a]?.[sort] || 0) - (quotes[b]?.[sort] || 0)),
+      )
+    $('list').replaceChildren(...ordered.map((s) => nodes[s]))
+    if (!ordered.length)
+      $('list').innerHTML = '<button id="add">+ 添加自选</button>'
+    if ($('add')) $('add').onclick = search
+    $('all').classList.toggle('active', !favorites)
+    $('fav').classList.toggle('active', favorites)
+  }
+  list()
+  for (const id of ['all', 'fav'])
+    $(id).onclick = () => {
+      favorites = id === 'fav'
+      list()
+    }
+  for (const id of ['Symbol', 'Price', 'Change'])
+    $('sort' + id).onclick = () => {
+      const key = id.toLowerCase()
+      direction = sort === key ? -direction : -1
+      sort = key
+      list()
+    }
+  function search() {
+    modal('搜索交易对')
+    const input = document.createElement('input')
+    input.type = 'search'
+    input.placeholder = '搜索币种或交易对'
+    const box = document.createElement('div')
+    $('body').append(input, box)
+    input.focus()
+    input.oninput = () => {
+      box.replaceChildren()
+      for (const s of symbols.filter((s) =>
+        s.includes(input.value.trim().toUpperCase().replace('/', '')),
+      )) {
+        const row = document.createElement('div')
+        row.className = 'result'
+        row.innerHTML =
+          '<button>' +
+          img(s) +
+          base(s) +
+          '/USDT</button><button title="切换自选"></button>'
+        row.firstChild.onclick = () => {
+          dialog.close()
+          connect(s, frame)
+        }
+        const b = row.lastChild
+        b.append(createElement(Star))
+        b.classList.toggle('star', stars.has(s))
+        b.onclick = () => {
+          if (stars.has(s)) stars.delete(s)
+          else stars.add(s)
+          localStorage.setItem('stars', JSON.stringify([...stars]))
+          b.classList.toggle('star', stars.has(s))
+          list()
+        }
+        box.append(row)
+      }
+      if (!box.children.length) box.textContent = '无匹配的交易对'
+    }
+    input.oninput()
+  }
+  $('search').onclick = $('pair').onclick = search
+  function display(s) {
+    const q = quotes[s],
+      row = nodes[s],
+      cls = color(q?.change)
+    if (!q) return
+    row.children[1].textContent = format[s].format(q.price)
+    row.children[2].textContent = pct(q.change)
+    row.children[2].className = cls
+    const curve = row.querySelector('svg')
+    curve.setAttribute('class', cls)
+    if (q.line && curve.firstChild.getAttribute('points') !== q.line)
+      curve.firstChild.setAttribute('points', q.line)
+    if (s !== symbol) return
+    $('last').textContent = format[s].format(q.price)
+    $('last').className = $('change').className = cls
+    $('change').textContent = pct(q.change)
+    $('high').textContent = format[s].format(q.high)
+    $('low').textContent = format[s].format(q.low)
+    $('amount').textContent = q.volume.toLocaleString('en-US', {
+      maximumFractionDigits: 0,
+    })
+    document.title = $('last').textContent + ' ' + s + ' · Pulse'
+  }
+  const detail = $('detail')
+  function renderBook() {
+    const fmt = format[symbol].format
+    if (tab === 'trades') {
+      detail.innerHTML = trades
+        .map(
+          (t) =>
+            '<div class="depth"><span class="' +
+            (t.buy ? 'up' : 'down') +
+            '">' +
+            fmt(t.price) +
+            '</span><span>' +
+            t.size +
+            '</span><span>' +
+            time(t.ts) +
+            '</span></div>',
+        )
+        .join('')
+      return
+    }
+    if (!book) {
+      detail.replaceChildren()
+      return
+    }
+    if (!detail.querySelector('.middle')) {
+      const row =
+        '<div class="depth"><span></span><span></span><span></span></div>'
+      detail.innerHTML =
+        row.repeat(5) +
+        '<div class="middle"><span></span><small>USDT</small></div>' +
+        row.repeat(5)
+    }
+    function write(node, value) {
+      if (node.textContent !== value) node.textContent = value
+    }
+    const levels = (rows, offset, cls) => {
+      for (let i = 0; i < 5; i++) {
+        const node = detail.children[offset + i],
+          r = rows[i]
+        node.hidden = !r
+        if (!r) continue
+        node.style.setProperty('--w', r.width + '%')
+        node.style.setProperty(
+          '--tint',
+          cls === 'up' ? '#21c6a021' : '#ff576e21',
+        )
+        node.children[0].className = cls
+        write(node.children[0], fmt(r.price))
+        write(node.children[1], r.size.toFixed(6))
+        write(node.children[2], r.total.toFixed(6))
+      }
+    }
+    levels(book.asks, 0, 'down')
+    levels(book.bids, 6, 'up')
+    const q = quotes[symbol],
+      mid = detail.children[5]
+    mid.className = 'middle ' + color(q?.change)
+    write(mid.firstChild, q ? fmt(q.price) : '—')
+  }
+  function switchTab(id) {
+    tab = id
+    if (socket?.readyState === 1) socket.send(tab)
+    for (const k of ['book', 'trades'])
+      $(k).classList.toggle('active', tab === k)
+    $('labels').innerHTML =
+      '<span>价格 (USDT)</span><span>数量 (' +
+      base(symbol) +
+      ')</span><span>' +
+      (tab === 'book' ? '累计 (' + base(symbol) + ')' : '时间') +
+      '</span>'
+    renderBook()
+  }
+  for (const id of ['book', 'trades']) $(id).onclick = () => switchTab(id)
+  for (const f of frames) {
+    const button = document.createElement('button')
+    button.textContent = names[f]
+    button.id = f
+    button.onclick = () => connect(symbol, f)
+    $('frames').append(button)
+  }
+  function status(online) {
+    $('state').className = online ? 'up' : 'down'
+    $('state').textContent = online ? '实时行情' : '连接中 · 数据可能延迟'
+  }
+  function connect(s, f, force = false) {
+    document.body.classList.remove('show')
+    if (!force && socket && symbol === s && frame === f) return
+    socket?.close()
+    nodes[symbol].classList.remove('selected')
+    $(frame).classList.remove('active')
+    symbol = s
+    frame = f
+    nodes[s].classList.add('selected')
+    $(f).classList.add('active')
+    $('pair').innerHTML = img(s) + base(s) + '/USDT'
+    $('pair').append(createElement(ChevronDown))
+    for (const id of ['last', 'change', 'high', 'low', 'amount'])
+      $(id).textContent = '—'
+    display(s)
+    book = null
+    trades = []
+    switchTab(tab)
+    chart.change(s, names[f], assets[s])
+    status(false)
+    const ws = (socket = new WebSocket(
+      (location.protocol === 'https:' ? 'wss://' : 'ws://') +
+        location.host +
+        '/stream?symbol=' +
+        s +
+        '&frame=' +
+        f,
+    ))
+    ws.onopen = () => {
+      if (tab === 'trades') ws.send(tab)
+    }
+    let queued = false,
+      dirty = false,
+      full = false
+    const bars = new Map(),
+      changed = new Set()
+    function draw() {
+      queued = false
+      if (socket !== ws) return
+      if (bars.size) {
+        chart.apply([...bars.values()], full)
+        bars.clear()
+        full = false
+      }
+      for (const key of changed) display(key)
+      if (sort && changed.size) list()
+      changed.clear()
+      if (dirty) renderBook()
+      dirty = false
+    }
+    ws.onmessage = (e) => {
+      if (socket !== ws) return
+      const d = JSON.parse(e.data)
+      if (d.online !== undefined && d.online !== ws.live) {
+        ws.live = d.online
+        status(d.online)
+      }
+      if (d.error) {
+        $('loading').hidden = false
+        $('loading').textContent = d.error
+      }
+      if (d.bars) {
+        bars.clear()
+        full = true
+      }
+      for (const b of d.bars || d.patch || []) bars.set(b.time, b)
+      if (d.book) book = d.book
+      if (d.trades) trades = d.trades
+      if (tab === 'book' ? d.book || d.quotes?.[symbol] : d.trades) dirty = true
+      for (const [key, v] of Object.entries(d.quotes || {})) {
+        Object.assign((quotes[key] ??= {}), v)
+        changed.add(key)
+      }
+      if (!queued) {
+        queued = true
+        requestAnimationFrame(draw)
+      }
+    }
+    ws.onclose = () => {
+      if (socket !== ws) return
+      status(false)
+      setTimeout(() => {
+        if (socket === ws) connect(s, f, true)
+      }, 1500)
+    }
+  }
+  connect(symbol, frame)
+}
+run()

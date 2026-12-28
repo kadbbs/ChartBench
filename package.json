@@ -1,0 +1,27 @@
+{
+  "name": "trade",
+  "version": "1.0.0",
+  "description": "Event-driven spot market terminal",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "esbuild web/main.js --bundle --minify --outfile=dist/app.js --loader:.svg=dataurl",
+    "start": "npm run build && node server.js",
+    "bench": "node test/fanout.js",
+    "browser": "node test/browser.js"
+  },
+  "dependencies": {
+    "cryptocurrency-icons": "^0.18.1",
+    "lightweight-charts": "^5.4.0",
+    "lucide": "^1.96.0",
+    "ws": "^8.23.4"
+  },
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
