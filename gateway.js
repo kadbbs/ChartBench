@@ -26,6 +26,9 @@ export class Gateway {
       route.snapshot = JSON.stringify({ bars })
       this.send(route, route.snapshot)
     })
+    engine.on('notice', (id, f, notice) =>
+      this.send(this.routes.get(id + ':' + f), { notice }),
+    )
     engine.on('unavailable', (id, f) =>
       this.send(this.routes.get(id + ':' + f), {
         error: '历史行情暂不可用，正在重试',
@@ -82,13 +85,16 @@ export class Gateway {
     const e = this.engine,
       m = e.instruments.get(id)
     if (!m?.frames.includes(frame)) return ws.close(1008)
+    e.activate(m.feed)
     this.clients.add(ws)
     const detachStatus = this.attach(ws, m.feed)
     const detachBars = this.attach(ws, id + ':' + frame)
     const release = e.retain(id, frame)
     const route = this.routes.get(id + ':' + frame)
     const online = e.isOnline(m.feed)
-    ws.send(JSON.stringify({ quotes: e.quotes(), online }))
+    ws.send(
+      JSON.stringify({ quotes: e.quotes(), online, notice: e.notice(m.feed) }),
+    )
     if (!route.snapshot) {
       const bars = e.snapshot(id, frame)
       if (bars.length) route.snapshot = JSON.stringify({ bars })

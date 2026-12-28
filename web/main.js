@@ -141,7 +141,15 @@ async function run() {
     quotes = {},
     nodes = {},
     format = {}
-  let symbol = symbols[0],
+  const market = $('market')
+  const feeds = new Map(Object.values(assets).map((a) => [a.feed, a.label]))
+  for (const [id, label] of feeds) market.add(new Option(label, id))
+  market.hidden = !multiple
+  const requestedSymbol = new URLSearchParams(location.search).get('contract')
+  const initial = tq
+    ? symbols.find((k) => assets[k].symbol === requestedSymbol)
+    : localStorage.getItem('lastPublicInstrument')
+  let symbol = symbols.includes(initial) ? initial : symbols[0],
     frame = assets[symbol].frames.includes('1H')
       ? '1H'
       : assets[symbol].frames[0],
@@ -152,6 +160,14 @@ async function run() {
     favorites = false,
     sort = '',
     direction = -1
+  market.onchange = () => {
+    const next = symbols.filter((k) => assets[k].feed === market.value)
+    favorites = false
+    connect(
+      next.find((k) => assets[k].symbol === assets[symbol].symbol) || next[0],
+      frame,
+    )
+  }
   const saved =
     JSON.parse(localStorage.getItem(starKey) || 'null') ?? symbols.slice(0, 3)
   const stars = new Set(
@@ -174,13 +190,16 @@ async function run() {
       img(s) +
       base(s) +
       '<small>' +
-      (tq ? tqLabel(s) : multiple ? assets[s].feed : '/' + assets[s].quote) +
+      (tq ? tqLabel(s) : '/' + assets[s].quote) +
       '</small><svg viewBox="0 0 94 26"><polyline stroke-width="2.4" fill="none" stroke="currentColor"/></svg></div><span>—</span><span>—</span>'
     row.onclick = () => connect(s, frame)
     nodes[s] = row
   }
   function list() {
-    const ordered = symbols.filter((s) => !favorites || stars.has(s))
+    const ordered = symbols.filter(
+      (s) =>
+        assets[s].feed === assets[symbol].feed && (!favorites || stars.has(s)),
+    )
     if (sort)
       ordered.sort(
         (a, b) =>
@@ -220,7 +239,7 @@ async function run() {
     input.oninput = () => {
       box.replaceChildren()
       for (const s of symbols.filter((s) =>
-        s
+        (s + ' ' + assets[s].label)
           .toUpperCase()
           .includes(input.value.trim().toUpperCase().replace('/', '')),
       )) {
@@ -230,7 +249,7 @@ async function run() {
           '<button>' +
           img(s) +
           pair(s) +
-          (multiple ? ' · ' + assets[s].feed : '') +
+          (multiple ? ' · ' + assets[s].label : '') +
           '</button><button title="切换自选"></button>'
         row.firstChild.onclick = () => {
           dialog.close()
@@ -266,6 +285,9 @@ async function run() {
     if (q.line && curve.firstChild.getAttribute('points') !== q.line)
       curve.firstChild.setAttribute('points', q.line)
     if (s !== symbol) return
+    $('mark').textContent = q.mark == null ? '—' : format[s].format(q.mark)
+    $('funding').textContent =
+      q.funding == null ? '—' : q.funding.toFixed(4) + '%'
     $('last').textContent = format[s].format(q.price)
     $('last').className = $('change').className = cls
     $('change').textContent = pct(q.change)
@@ -386,6 +408,17 @@ async function run() {
     $(frame).classList.remove('active')
     symbol = s
     frame = f
+    if (!tq) localStorage.setItem('lastPublicInstrument', s)
+    market.value = a.feed
+    if (!stars.has(s)) favorites = false
+    list()
+    const perpetual = a.feed.endsWith(':PERP')
+    $('contractInfo').hidden = !perpetual
+    $('mark').parentNode.hidden = $('funding').parentNode.hidden = !perpetual
+    $('notice').hidden = true
+    $('notice').textContent = ''
+    $('sortSymbol').textContent =
+      tq || a.feed.endsWith(':PERP') ? '合约' : '交易对'
     nodes[s].classList.add('selected')
     $(f).classList.add('active')
     for (const key of frames) $(key).hidden = !a.frames.includes(key)
@@ -393,10 +426,21 @@ async function run() {
     $('currency').textContent = a.quote
     $('book').hidden = !a.channels.includes('book')
     $('trades').hidden = !a.channels.includes('trade')
+    $('trades').textContent = a.feed.startsWith('BINANCE:')
+      ? '聚合成交'
+      : '最新成交'
     if ($(tab).hidden) tab = a.channels.includes('trade') ? 'trades' : 'book'
     $('pair').innerHTML = img(s) + pair(s)
     $('pair').append(createElement(ChevronDown))
-    for (const id of ['last', 'change', 'high', 'low', 'amount'])
+    for (const id of [
+      'last',
+      'change',
+      'high',
+      'low',
+      'amount',
+      'mark',
+      'funding',
+    ])
       $(id).textContent = '—'
     display(s)
     book = null
@@ -441,6 +485,11 @@ async function run() {
         ws.live = d.online
         status(d.online)
       }
+      if (d.notice) {
+        $('notice').textContent = d.notice
+        $('notice').hidden = false
+        $('contractInfo').hidden = false
+      }
       if (d.error) {
         $('loading').hidden = false
         $('loading').textContent = d.error
@@ -454,6 +503,7 @@ async function run() {
       if (d.trades) trades = d.trades
       if (tab === 'book' ? d.book || d.quotes?.[symbol] : d.trades) dirty = true
       for (const [key, v] of Object.entries(d.quotes || {})) {
+        if (!assets[key]) continue
         Object.assign((quotes[key] ??= {}), v)
         changed.add(key)
       }

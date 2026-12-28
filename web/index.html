@@ -15,6 +15,7 @@
           <path fill="#477fff" d="m24 29 7-12 5 8-3 4z" /></svg
         >Pulse</strong
       >
+      <select id="market" aria-label="切换交易所和市场" hidden></select>
       <button id="pair" title="搜索交易对"></button>
       <div id="last">—</div>
       <div class="stat">24h 涨跌幅<b id="change">—</b></div>
@@ -24,6 +25,7 @@
         24h 成交额 (<span id="currency"></span>)<b id="amount">—</b>
       </div>
       <div class="grow"></div>
+      <button id="newContract" hidden>＋ 添加合约</button>
       <button id="tq">天勤登录</button>
       <button id="settings" title="图表设置"></button
       ><button id="fullscreen" title="全屏"></button>
@@ -40,6 +42,11 @@
           ><button id="shot" title="保存图表"></button
           ><button id="expand" title="专注模式"></button>
         </nav>
+        <div id="contractInfo" hidden>
+          <span>标记价格 <b id="mark">—</b></span>
+          <span>资金费率 <b id="funding">—</b></span>
+          <span id="notice" hidden></span>
+        </div>
         <div class="workspace">
           <div id="tools"></div>
           <div id="plot">

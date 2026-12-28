@@ -57,14 +57,29 @@ export class Engine extends EventEmitter {
       }
     this.removeAllListeners()
   }
-  register({ source, venue, market, label, products }) {
+  register({ source, venue, market, label, products, lazy = false }) {
     const key = venue + ':' + market
     if (this.feeds.has(key)) throw Error('Duplicate feed ' + key)
     const frames = source.intervals ?? Object.keys(seconds)
     if (!frames.length || frames.some((f) => !Object.hasOwn(seconds, f)))
       throw Error('Unsupported intervals')
-    const feed = { key, source, online: false, states: new Map(), frames }
+    const feed = {
+      key,
+      source,
+      venue,
+      market,
+      label,
+      online: false,
+      states: new Map(),
+      frames,
+    }
     this.feeds.set(key, feed)
+    this.addProducts(key, products)
+    if (!lazy) this.activate(key)
+  }
+  addProducts(key, products) {
+    const feed = this.feeds.get(key)
+    const { venue, market, source, label, frames } = feed
     for (const { symbol, base, quote, precision } of products) {
       const id = key + ':' + symbol
       if (
@@ -99,15 +114,23 @@ export class Engine extends EventEmitter {
       }
       this.states.set(id, state)
       feed.states.set(symbol, state)
+      if (feed.control) this.startInstrument(state)
     }
+  }
+  startInstrument(m) {
+    const { frames, control } = m.feed
+    this.emit('instrument', this.instruments.get(m.id))
+    this.group(m.id, frames.includes('1H') ? '1H' : frames[0], true)
+    control(m.symbol, 'ticker', true)
+  }
+  activate(key) {
+    const feed = this.feeds.get(key)
+    if (feed.control) return
+    const { source } = feed
     feed.control = source.connect((kind, symbol, value) =>
       this.receive(feed, kind, symbol, value),
     )
-    for (const m of feed.states.values()) {
-      this.emit('instrument', this.instruments.get(m.id))
-      this.group(m.id, frames.includes('1H') ? '1H' : frames[0], true)
-      feed.control(m.symbol, 'ticker', true)
-    }
+    for (const m of feed.states.values()) this.startInstrument(m)
     source
       .tickers?.([...feed.states.keys()])
       .then((items) => {
@@ -138,6 +161,11 @@ export class Engine extends EventEmitter {
     try {
       const data = await m.feed.source.history(m.symbol, frame)
       if (generation !== g.generation || g.expired) return
+      if (!data.length && m.feed.source.historyNotice) {
+        for (const bar of g.queue) this.updateLive(g, bar)
+        this.emit('notice', id, frame, m.feed.source.historyNotice)
+        return
+      }
       const series = new Series()
       for (const bar of data) series.update(bar)
       for (const bar of g.queue) series.update(bar)
@@ -176,6 +204,9 @@ export class Engine extends EventEmitter {
       g.queue.push(bar)
       if (!g.series.rows.length) return
     }
+    this.updateLive(g, bar)
+  }
+  updateLive(g, bar) {
     const prev = g.series.rows.at(-1)?.out
     const out = g.series.update(bar)
     if (!out) return
@@ -217,7 +248,7 @@ export class Engine extends EventEmitter {
         }
       if (
         !prior ||
-        ['price', 'high', 'low', 'volume', 'change'].some(
+        ['price', 'high', 'low', 'volume', 'change', 'mark', 'funding'].some(
           (k) => prior[k] !== value[k],
         )
       )
@@ -242,6 +273,9 @@ export class Engine extends EventEmitter {
   detail(id, kind) {
     const m = this.states.get(id)
     return kind === 'book' ? { book: m.book } : { trades: m.trades }
+  }
+  notice(feed) {
+    return this.feeds.get(feed)?.source.historyNotice
   }
   isOnline(feed) {
     return this.feeds.get(feed)?.online ?? false

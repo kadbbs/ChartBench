@@ -24,6 +24,11 @@ class Chan:
         await asyncio.Future()
 
 
+class Quotes(list):
+    def __await__(self):
+        return asyncio.sleep(0, result=self).__await__()
+
+
 class TqApi:
     def __init__(self, **kwargs):
         self.loop = asyncio.new_event_loop()
@@ -44,10 +49,10 @@ class TqApi:
         return Chan()
 
     def get_quote_list(self, symbols):
-        return [SimpleNamespace(price_decs=0, datetime='2026-12-28 09:12:00',
+        return Quotes([SimpleNamespace(price_decs=0, datetime='2026-12-28 09:12:00',
                                 last_price=3000, pre_settlement=2900, highest=3010,
                                 lowest=2800, amount=90000, ask_price1=3001, ask_volume1=2,
-                                bid_price1=3000, bid_volume1=1) for symbol in symbols]
+                                bid_price1=3000, bid_volume1=1) for symbol in symbols])
 
     async def get_kline_serial(self, symbol, seconds, data_length):
         return pd.DataFrame([dict(datetime=(1700000000+i*seconds)*10**9, open=2900+i,

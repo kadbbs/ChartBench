@@ -26,14 +26,15 @@ function allowed(req) {
     origin === 'http://' + host
   )
 }
-function credentials({ username, password, symbols }) {
+function credentials({ username, password, symbols }, adding) {
   if (
-    typeof username !== 'string' ||
-    !username.trim() ||
-    username.length > 128 ||
-    typeof password !== 'string' ||
-    !password.trim() ||
-    password.length > 256
+    !adding &&
+    (typeof username !== 'string' ||
+      !username.trim() ||
+      username.length > 128 ||
+      typeof password !== 'string' ||
+      !password.trim() ||
+      password.length > 256)
   )
     return
   if (
@@ -47,6 +48,7 @@ function credentials({ username, password, symbols }) {
     )
   )
     return
+  if (adding) return [...new Set(symbols)]
   return { username: username.trim(), password, symbols: [...new Set(symbols)] }
 }
 export class Sessions {
@@ -92,6 +94,7 @@ export class Sessions {
     }
     if (!req.headers['content-type']?.startsWith('application/json'))
       return reply(415, '请求格式错误')
+    const adding = req.url === '/tq/contracts'
     let login
     try {
       let size = 0,
@@ -100,8 +103,33 @@ export class Sessions {
         if ((size += chunk.length) > 4096) return reply(413, '请求过大')
         chunks.push(chunk)
       }
-      login = credentials(JSON.parse(Buffer.concat(chunks).toString()))
+      login = credentials(JSON.parse(Buffer.concat(chunks).toString()), adding)
     } catch {}
+    if (adding) {
+      if (!previous) return reply(401, '请先登录天勤')
+      if (!login) return reply(400, '合约代码格式错误')
+      if (previous.adding) return reply(409, '正在添加合约')
+      const { engine } = previous.gateway
+      const fresh = login.filter(
+        (s) => !engine.instruments.has('TQ:FUTURES:' + s),
+      )
+      if (!fresh.length) return reply(409, '合约已在列表中')
+      if (engine.instruments.size + fresh.length > 12)
+        return reply(400, '当前会话最多支持 12 个合约')
+      previous.adding = true
+      try {
+        const products = await previous.source.add(fresh)
+        if (engine.disposed) return reply(401, '登录已失效')
+        engine.addProducts('TQ:FUTURES', products)
+        for (const symbol of fresh)
+          previous.source.write({ op: 'watch', symbol })
+        return reply(200)
+      } catch {
+        return reply(400, messages.contract)
+      } finally {
+        previous.adding = false
+      }
+    }
     if (!login)
       return reply(400, '请输入快期账号、密码和 1 至 12 个有效期货合约。')
     if (
@@ -140,7 +168,7 @@ export class Sessions {
       gateway = new Gateway(engine)
       timer = setTimeout(dispose, 8 * 3600000).unref()
       previous?.dispose()
-      this.sessions.set(token, { gateway, dispose })
+      this.sessions.set(token, { gateway, dispose, source })
       setCookie(token)
       reply(200)
     } catch (err) {

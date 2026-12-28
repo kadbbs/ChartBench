@@ -80,6 +80,16 @@ try {
     await page.click('#switchFeed')
     await page.waitForSelector('#legend b')
     await page.click('#tq')
+    await page.click('#close')
+    await page.click('#newContract')
+    await page.fill('[name=symbols]', 'KQ.m@SHFE.cu')
+    await page.click('#tq-form button')
+    await page.waitForFunction(() =>
+      document.querySelector('#pair')?.textContent.includes('SHFE.cu'),
+    )
+    await page.waitForSelector('#legend b')
+    assert.equal(await page.locator('.row').count(), 5)
+    await page.click('#tq')
     await page.click('#editLogin')
     await page.fill('[name=username]', 'fixture')
     await page.fill('[name=password]', 'demo-only')

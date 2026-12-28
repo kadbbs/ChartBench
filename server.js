@@ -8,8 +8,16 @@ import { Gateway } from './gateway.js'
 
 import { Sessions } from './tq-sessions.js'
 const sessions = new Sessions()
-const engine = new Engine(sources())
-const hub = new Gateway(engine)
+const publicAssets = new Map(),
+  hubs = new Map()
+for (const config of sources()) {
+  const engine = new Engine([{ ...config, lazy: true }])
+  const hub = new Gateway(engine)
+  for (const [id, asset] of engine.instruments) {
+    publicAssets.set(id, asset)
+    hubs.set(id, hub)
+  }
+}
 const files = new Map()
 for (const [path, file, type] of [
   ['/', 'web/index.html', 'text/html'],
@@ -23,7 +31,11 @@ for (const [path, file, type] of [
 const server = http.createServer((req, res) => {
   res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'no-referrer')
-  if (req.url === '/tq/login' || req.url === '/tq/logout')
+  if (
+    req.url === '/tq/login' ||
+    req.url === '/tq/logout' ||
+    req.url === '/tq/contracts'
+  )
     return sessions.handle(req, res)
   if (req.url === '/config' || req.url === '/config?tq') {
     res.setHeader('Cache-Control', 'no-store')
@@ -33,7 +45,7 @@ const server = http.createServer((req, res) => {
     return res.end(
       JSON.stringify({
         assets: Object.fromEntries(
-          active ? session.gateway.engine.instruments : engine.instruments,
+          active ? session.gateway.engine.instruments : publicAssets,
         ),
         loggedIn: !!session,
         tq: !!active,
@@ -60,6 +72,8 @@ wss.on('connection', (ws, req) => {
   const query = new URL(req.url, 'http://localhost').searchParams
   if (query.get('symbol')?.startsWith('TQ:'))
     return sessions.join(ws, req, query.get('symbol'), query.get('frame'))
+  const hub = hubs.get(query.get('symbol'))
+  if (!hub) return ws.close(1008)
   hub.join(ws, query.get('symbol'), query.get('frame'))
 })
 setInterval(() => {

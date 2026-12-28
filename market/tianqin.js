@@ -51,6 +51,10 @@ export class Tianqin {
         try {
           const data = JSON.parse(line)
           if (data.error) return fail(data.error)
+          if (data.added) {
+            this.adding?.(data.added)
+            return
+          }
           if (data.products) {
             clearTimeout(timer)
             resolve({
@@ -72,6 +76,21 @@ export class Tianqin {
       child.stdin.write(JSON.stringify(credentials) + '\n')
       credentials = null
       this.cancel = () => fail('service')
+    })
+  }
+  add(symbols) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.adding = null
+        reject(new Error(messages.timeout))
+      }, 30000)
+      this.adding = (products) => {
+        clearTimeout(timeout)
+        this.adding = null
+        if (!products.length) return reject(new Error(messages.contract))
+        resolve(products)
+      }
+      this.write({ op: 'add', symbols })
     })
   }
   connect(emit) {
@@ -128,6 +147,7 @@ export class Tianqin {
   }
   close() {
     this.closed = true
+    this.adding?.([])
     for (const request of this.pending.values()) {
       clearTimeout(request.timer)
       request.reject(new Error('Session closed'))

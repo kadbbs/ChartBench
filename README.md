@@ -1,6 +1,6 @@
 # Pulse 行情终端
 
-Node.js 22+，需要能访问 Bitget 的公开 REST 和 WebSocket。无需 API Key。
+Node.js 22+，需要能访问所选交易所的公开 REST 和 WebSocket。无需 API Key。
 
 ```bash
 npm ci
@@ -9,9 +9,18 @@ npm start
 
 打开 http://127.0.0.1:3000 。默认仅监听回环地址，可通过 HOST 和 PORT 修改。前端文件随启动构建，静态资源在进程启动时读入并预压缩，改动后重新启动。生产环境可在构建后直接运行 node server.js。公网部署时需自行配置 HTTPS、WebSocket 反向代理、连接限额和访问控制。
 
+## 市场和合约
+
+左上角选择 Bitget 现货、Bitget USDT 永续、Binance 现货或 Binance USDT 永续。默认每个市场提供 12 个 USDT 交易对。切换市场保留币种和周期，浏览器记住最近查看的品种。搜索可跨市场选择品种，自选列表按市场过滤。永续合约单独展示标记价格和资金费率，不提供下单功能。
+
+- Bitget 现货与 USDT 永续分别使用 spot 和 mix 行情接口。两类订阅按市场隔离。
+- Binance 现货使用[公开行情专用接口](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md)，永续使用 fapi 历史接口和 [fstream 行情流](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams)。买卖盘为五档快照，成交使用 aggTrade 聚合成交。
+- 如果部署网络收到 Binance 历史请求 HTTP 451，当前进程停止请求该市场历史，页面提示限制，仅显示连接以来实际收到的实时 K 线。均线需积累足够样本，断线缺口无法自动补齐。恢复历史访问后请重启服务。
+- 运行 `URL=http://127.0.0.1:3000 node test/markets.js` 在 Chromium 中验证四个市场。需要已运行的服务和可用的公开行情网络。
+
 ## 数据路径
 
-1. market/bitget.js 管理一条公共 WebSocket、订阅变更、心跳和断线退避。启动时读取一次 ticker 快照，为 12 个 USDT 现货交易对预热小时线，供列表最近 48 根小时线的缩略图使用。其他周期首次打开才加载。日线按 UTC 0 点分界，界面显示 UTC+8。
+1. market/bitget.js 和 market/binance.js 管理公共 WebSocket、订阅变更、心跳和断线退避。首次访问各市场时预热对应品种的小时线，供列表最近 48 根小时线的缩略图使用。其他周期首次打开才加载。日线按 UTC 0 点分界，界面显示 UTC+8。
 2. market/engine.js 按交易对和周期共享历史及实时流。历史请求进行时缓存实时 K 线，收到快照后按时间合并。重连时重新订阅并补历史，失败按指数退避重试。非小时线最后一个浏览器离开 30 秒后释放。盘口和成交按当前标签订阅。
 3. market/indicators.js 在后端计算 MA7/25/99、MACD(12,26,9)、单根涨幅、缩略图坐标和盘口累计深度。MACD 柱值为 2 × (DIF − DEA)，EMA 以首个收盘价初始化。同一根 K 线的修订以前一根已收盘状态为基准。24h 统计使用交易所字段。
 4. gateway.js 将内存事件按来源、品种和周期路由给浏览器。行情到达即触发处理，微任务合并同批变化，每个订阅组共享序列化结果。发送缓冲超过 512 KiB 的慢连接会被断开，由浏览器重连取新快照。无行情定时查询或固定推送周期。心跳、订阅变更限速、缓存回收、失败重试和页面时钟独立运行。
@@ -19,9 +28,9 @@ npm start
 
 ## 扩展行情源
 
-在 `market/config.js` 的 sources() 数组中追加配置。默认只启用 Bitget。每个来源拥有独立连接、状态和品种表，标识为 `venue:market:symbol`。例如 BITGET:SPOT:BTCUSDT。相同的原始代码可以出现在不同来源，组合标识必须唯一。网页通过 /config 读取精度、名称、计价单位、周期和可用通道，配置修改后重启服务。
+在 `market/config.js` 的 sources() 数组中追加配置。加密市场按首次访问启动，各自独立共享订阅。每个来源拥有独立连接、状态和品种表，标识为 `venue:market:symbol`。例如 BITGET:SPOT:BTCUSDT。相同的原始代码可以出现在不同来源，组合标识必须唯一。网页通过 /config 读取精度、名称、计价单位、周期和可用通道，配置修改后重启服务。
 
-内置的第二个适配器可从 Node 可读流接入按时间排序的逐行 JSON。以下示例可保存到项目根目录的 example.js，通过 `node example.js < ticks.jsonl` 独立运行，无需启动 Web 服务。
+内置的 JSONL 适配器可从 Node 可读流接入按时间排序的逐行 JSON。以下示例可保存到项目根目录的 example.js，通过 `node example.js < ticks.jsonl` 独立运行，无需启动 Web 服务。
 
 ```js
 import { Engine } from './market/engine.js'
@@ -85,11 +94,11 @@ npm ci
 npm start
 ```
 
-已有虚拟环境可设置 TQ_PYTHON 为解释器绝对路径。默认使用 .venv/bin/python。只看 Bitget 时无需安装 Python 依赖。
+已有虚拟环境可设置 TQ_PYTHON 为解释器绝对路径。默认使用 .venv/bin/python。只看加密市场时无需安装 Python 依赖。
 
 1. 打开 http://127.0.0.1:3000 ，点击右上角「天勤登录」，输入快期用户名和密码，填写 1 至 12 个合约。合约代码区分大小写，可填 KQ.m@SHFE.rb 等主连或有效的具体合约。支持 SHFE、INE、DCE、CZCE、GFEX、CFFEX。
 2. 登录后显示当日涨跌幅（相对昨结算）、日内高低、成交额、按权限返回的买卖盘及原生 K 线。周期支持 1、5、15、30 分钟、1 小时和日线。日线采用天勤交易日，沿用系统日线键 1Dutc，非 UTC 自然日。未提供逐笔成交。
-3. 点击顶部「天勤」可以切回 Bitget、更换账号或合约、退出。切换行情源会保留会话，退出会终止该会话的 Python 子进程。更换合约时需重新输入密码。浏览器通过 HttpOnly、SameSite=Strict 的随机会话 Cookie 关联服务端内存会话。同一浏览器配置中的标签页共享登录，最长 8 小时，服务重启需重新登录。最多 8 个会话，同时最多 2 个登录请求。
+3. 点击顶部「天勤」可以切回加密市场、更换账号或合约、退出。切换行情源会保留会话，退出会终止该会话的 Python 子进程。点击「＋ 添加合约」可在当前天勤会话中追加合约，无需重新输入密码。新增后自动打开首个新增品种，其他标签页刷新后可见。替换整个列表或换账号需要重新登录。浏览器通过 HttpOnly、SameSite=Strict 的随机会话 Cookie 关联服务端内存会话。同一浏览器配置中的标签页共享登录，最长 8 小时，服务重启需重新登录。最多 8 个会话，同时最多 2 个登录请求。
 4. 默认只允许回环地址的同源登录。远程访问可用 SSH 本地端口转发，或配置 HTTPS 反向代理，保留原始 Host、Origin 和 WebSocket Upgrade，并为后端设置 PUBLIC_ORIGIN=https://你的域名（不带尾部斜杠）。后端仅在可信网络内监听，代理需关闭请求体和 Cookie 日志，限制登录频率。请勿通过局域网明文 HTTP 提交账号密码。
 5. 密码经 POST 请求体和子进程标准输入交给 TqAuth，应用不将其写入配置、浏览器存储、命令行或日志。SDK 认证对象在会话内保留于进程内存。TqSdk 的 wait_update 阻塞等待事件，异步监听数据变化，行情变更通过管道推送给 Node 引擎。
 

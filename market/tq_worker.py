@@ -76,6 +76,22 @@ async def commands(api, quotes):
     tasks = {}
     while raw := await reader.readline():
         cmd = json.loads(raw)
+        if cmd['op'] == 'add':
+            symbols = cmd['symbols']
+            try:
+                new_quotes = await asyncio.wait_for(api.get_quote_list(symbols), 25)
+                products = [dict(symbol=s, base=s.split('.')[-1], quote='CNY',
+                                 precision=int(q.price_decs))
+                            for s, q in zip(symbols, new_quotes, strict=True)]
+                quotes.update(zip(symbols, new_quotes))
+                send(added=products)
+            except Exception:
+                send(added=[])
+            continue
+        if cmd['op'] == 'watch':
+            symbol = cmd['symbol']
+            tasks[symbol] = api.create_task(watch_quote(api, symbol, quotes[symbol]))
+            continue
         symbol, frame = cmd['symbol'], cmd['frame']
         if symbol not in quotes:
             continue

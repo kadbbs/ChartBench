@@ -27,15 +27,21 @@ function quote(t) {
     change: +t.change24h * 100,
     volume: +t.quoteVolume,
     ts: +t.ts,
+    ...(t.markPrice
+      ? { mark: +t.markPrice, funding: +t.fundingRate * 100 }
+      : {}),
   }
 }
 let nextRequest = 0
-async function rest(endpoint, params) {
+async function rest(endpoint, params, perpetual) {
+  if (perpetual) params.productType = 'USDT-FUTURES'
   const start = Math.max(Date.now(), nextRequest)
   nextRequest = start + 105
   await new Promise((resolve) => setTimeout(resolve, start - Date.now()))
   const response = await fetch(
-    'https://api.bitget.com/api/v2/spot/market/' +
+    'https://api.bitget.com/api/v2/' +
+      (perpetual ? 'mix' : 'spot') +
+      '/market/' +
       endpoint +
       '?' +
       new URLSearchParams(params),
@@ -48,15 +54,26 @@ async function rest(endpoint, params) {
 }
 export class Bitget {
   name = 'Bitget'
+  constructor(perpetual = false) {
+    this.perpetual = perpetual
+  }
   channels = ['book', 'trade']
   intervals = Object.keys(frames)
   async history(symbol, frame) {
     return (
-      await rest('candles', { symbol, granularity: frames[frame], limit: 600 })
+      await rest(
+        'candles',
+        {
+          symbol,
+          granularity: this.perpetual ? frame : frames[frame],
+          limit: 600,
+        },
+        this.perpetual,
+      )
     ).map(candle)
   }
   async tickers(symbols) {
-    return (await rest('tickers', {}))
+    return (await rest('tickers', {}, this.perpetual))
       .filter((t) => symbols.includes(t.symbol))
       .map(quote)
   }
@@ -96,7 +113,7 @@ export class Bitget {
           else sent.delete(k)
           return {
             instId,
-            instType: 'SPOT',
+            instType: this.perpetual ? 'USDT-FUTURES' : 'SPOT',
             channel: frames[kind]
               ? 'candle' + kind
               : kind === 'book'
@@ -148,6 +165,9 @@ export class Bitget {
               s,
               data.map((t) => ({
                 ts: +t.ts,
+                ...(t.markPrice
+                  ? { mark: +t.markPrice, funding: +t.fundingRate * 100 }
+                  : {}),
                 price: +t.price,
                 size: +t.size,
                 buy: t.side === 'buy',
