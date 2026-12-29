@@ -4,3 +4,5 @@ dist/
 
 .venv/
 __pycache__/
+
+release/

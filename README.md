@@ -1,6 +1,10 @@
 # Pulse 行情终端
 
-Node.js 22+，需要能访问所选交易所的公开 REST 和 WebSocket。无需 API Key。
+[独立桌面交易客户端](desktop/README.md) 支持 Windows、macOS 和 Linux，运行 `npm run desktop` 启动。支持 Bitget 统一账户的模拟盘和实盘下单、查单与撤单。
+
+## Web 行情展示
+
+Node.js 22.12+，需要能访问所选交易所的公开 REST 和 WebSocket。网页只展示行情，无需 API Key。
 
 ```bash
 npm ci

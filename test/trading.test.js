@@ -1,0 +1,159 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import {
+  BitgetAccount,
+  Trading,
+  orderDraft,
+  describe,
+} from '../desktop/trading.js'
+
+const spot = { category: 'SPOT', symbol: 'BTCUSDT' }
+const perp = { ...spot, category: 'USDT-FUTURES' }
+const rule = {
+  status: 'online',
+  pricePrecision: '2',
+  quantityPrecision: '4',
+  quotePrecision: '2',
+  minOrderAmount: '5',
+  minOrderQty: '0.0001',
+  quantityMultiplier: '0.0001',
+  priceMultiplier: '0.05',
+  maxOrderQty: '1',
+}
+const limit = {
+  side: 'buy',
+  qty: '0.0001',
+  orderType: 'limit',
+  price: '50000.00',
+}
+const keys = {
+  key: 'fake-key',
+  secret: 'not-a-real-secret',
+  passphrase: 'fixture',
+  mode: 'demo',
+}
+const result = (data) => new Response(JSON.stringify({ code: '00000', data }))
+
+test('exact decimal amounts, steps and market buy units', () => {
+  const d = orderDraft(spot, limit, rule)
+  assert.match(describe(d), /名义金额 5 USDT/)
+  assert.match(d.clientOid, /^[a-f0-9]{32}$/)
+  assert.throws(
+    () => orderDraft(spot, { ...limit, price: '49999.95' }, rule),
+    /最小委托/,
+  )
+  assert.throws(
+    () => orderDraft(spot, { ...limit, price: '50000.01' }, rule),
+    /整数倍/,
+  )
+  for (const qty of ['-1', '0', 'NaN', '1e-4', '1.0001', '0.00001', ' 1'])
+    assert.throws(() => orderDraft(spot, { ...limit, qty }, rule))
+  const market = orderDraft(
+    spot,
+    { orderType: 'market', side: 'buy', qty: '5.25' },
+    rule,
+  )
+  assert.match(describe(market), /5.25 USDT/)
+  assert.ok(
+    !('price' in market || 'timeInForce' in market || 'reduceOnly' in market),
+  )
+  assert.match(
+    describe(
+      orderDraft(spot, { orderType: 'market', side: 'sell', qty: '0.5' }, rule),
+    ),
+    /0.5 BTC/,
+  )
+})
+test('perpetual hedge open and close directions and one-way reduce only', () => {
+  for (const [side, reduce, expected] of [
+    ['buy', false, 'long'],
+    ['buy', true, 'short'],
+    ['sell', true, 'long'],
+    ['sell', false, 'short'],
+  ]) {
+    const d = orderDraft(
+      perp,
+      { ...limit, side, positionMode: 'hedge', reduce },
+      rule,
+    )
+    assert.equal(d.posSide, expected)
+    assert.ok(!('reduceOnly' in d))
+  }
+  const d = orderDraft(
+    perp,
+    { ...limit, positionMode: 'one', reduce: true },
+    rule,
+  )
+  assert.equal(d.reduceOnly, 'yes')
+  assert.ok(!('posSide' in d))
+  assert.throws(() => orderDraft(perp, limit, rule))
+})
+test('HMAC covers the exact request path, query and body. Demo headers never leak to live', async () => {
+  for (const mode of ['demo', 'live']) {
+    const a = new BitgetAccount(
+      { ...keys, mode },
+      async (url, { method, body, headers }) => {
+        const signed =
+          headers['ACCESS-TIMESTAMP'] +
+          method +
+          url.slice('https://api.bitget.com'.length) +
+          (body || '')
+        assert.equal(
+          headers['ACCESS-SIGN'],
+          createHmac('sha256', keys.secret).update(signed).digest('base64'),
+        )
+        assert.equal(headers.paptrading, mode === 'demo' ? '1' : undefined)
+        if (method === 'GET')
+          assert.ok(url.endsWith('?category=SPOT&symbol=BTCUSDT'))
+        return result({ list: [] })
+      },
+    )
+    await a.pending(spot)
+    await a.call('POST', '/api/v3/trade/place-order', limit)
+  }
+})
+test('confirmation is mandatory, requests serialized, unknown order outcomes never retried', async () => {
+  const requests = []
+  const account = new BitgetAccount(keys, async (url, options) => {
+    if (url.includes('unfilled-orders'))
+      return result({ list: [{ ...spot, ...limit, orderId: '123' }] })
+    if (url.includes('instruments')) return result([{ ...spot, ...rule }])
+    requests.push([url, options])
+    if (url.includes('cancel-order')) return result({})
+    if (url.includes('order-info'))
+      return result({ ...spot, orderStatus: 'filled' })
+    throw Error('timeout')
+  })
+  let approved = false
+  const t = new Trading(
+    new Map([['btc', spot]]),
+    async () => approved,
+    () => account,
+  )
+  const args = { ...limit, id: 'btc', mode: 'demo' }
+  await assert.rejects(t.run('place', args))
+  await t.run('connect', { ...args, keys })
+  await assert.rejects(t.run('place', { ...args, mode: 'live' }))
+  assert.equal((await t.run('place', args)).skipped, true)
+  assert.equal(requests.length, 0)
+  approved = true
+  const first = t.run('place', args)
+  await assert.rejects(t.run('place', args), /处理中/)
+  const receipt = await first
+  assert.match(receipt.error, /结果未知/)
+  assert.equal(requests.length, 1)
+  assert.equal(JSON.parse(requests[0][1].body).clientOid, receipt.clientOid)
+  assert.equal(
+    (await t.run('lookup', { ...args, clientOid: receipt.clientOid })).status,
+    'filled',
+  )
+  await assert.rejects(t.run('cancel', { ...args, orderId: '000' }))
+  await t.run('cancel', { ...args, orderId: '123' })
+  assert.deepEqual(JSON.parse(requests.at(-1)[1].body), {
+    category: 'SPOT',
+    orderId: '123',
+  })
+  await t.run('disconnect')
+  await assert.rejects(t.run('pending', args))
+})

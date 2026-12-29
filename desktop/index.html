@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
+    />
+    <title>Pulse · Bitget 交易终端</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="desktop.css" />
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg width="33" viewBox="0 0 36 32">
+          <path fill="#477fff" d="M0 23 12 3h9L9 23z" />
+          <path fill="#78a6ff" d="M10 29 25 4l5 8-10 17z" />
+          <path fill="#477fff" d="m24 29 7-12 5 8-3 4z" /></svg
+        >Pulse</strong
+      >
+      <select id="venue" aria-label="市场">
+        <option value="SPOT">Bitget 现货</option>
+        <option value="PERP">Bitget USDT 永续</option>
+      </select>
+      <select id="symbol" aria-label="交易对"></select>
+      <b id="last">—</b>
+      <div class="stat">24h 涨跌幅<b id="pct">—</b></div>
+      <div class="stat">24h 最高<b id="high">—</b></div>
+      <div class="stat">24h 最低<b id="low">—</b></div>
+      <div class="grow"></div>
+      <span id="environment">模拟盘 · 未连接</span
+      ><button id="keys">连接 API</button>
+    </header>
+    <main>
+      <section>
+        <nav>
+          <div id="frames"></div>
+          <i></i><button id="kind">切换折线</button
+          ><button id="reset">重置视图</button>
+          <div class="grow"></div>
+          <span id="funding"></span>
+        </nav>
+        <div class="workspace">
+          <div id="tools"></div>
+          <div id="plot">
+            <div id="chart"></div>
+            <svg id="draw"></svg>
+            <div id="legend"></div>
+            <div id="vol"></div>
+            <div id="macd"></div>
+            <div id="loading">正在连接 Bitget…</div>
+          </div>
+        </div>
+        <div class="orders">
+          <div class="heading">
+            <b>当前委托</b><span id="orderSymbol"></span>
+            <div class="grow"></div>
+            <button id="refresh">刷新委托</button>
+          </div>
+          <div id="orderList"></div>
+        </div>
+      </section>
+      <aside>
+        <div class="heading">
+          <b>订单簿</b>
+          <div class="grow"></div>
+          <small>点击价格填入限价</small>
+        </div>
+        <div class="line captions">
+          <span>价格 (USDT)</span><span id="baseQty">数量</span
+          ><span>累计</span>
+        </div>
+        <div id="depth"></div>
+        <div class="heading">
+          <b>下单</b>
+          <div class="grow"></div>
+          <span id="orderScope"></span>
+        </div>
+        <form id="ticket">
+          <div class="choice">
+            <button type="button" id="buy" class="chosen">买入</button
+            ><button type="button" id="sell">卖出</button>
+          </div>
+          <div class="choice">
+            <select aria-label="订单类型" id="type">
+              <option value="limit">限价委托 · GTC</option>
+              <option value="market">市价委托</option>
+            </select>
+            <select aria-label="持仓模式" hidden id="position">
+              <option value="hedge">双向持仓</option>
+              <option value="one">单向持仓</option>
+            </select>
+          </div>
+          <label id="reduceLabel" hidden
+            ><input type="checkbox" id="reduce" />平仓 / 只减仓</label
+          >
+          <label id="priceLabel"
+            >价格<input
+              id="price"
+              inputmode="decimal"
+              placeholder="输入限价"
+              required
+            /><span>USDT</span></label
+          >
+          <label
+            ><span id="qtyName">数量</span
+            ><input
+              id="qty"
+              inputmode="decimal"
+              placeholder="输入委托数量"
+              required /><span id="qtyUnit"></span
+          ></label>
+          <button id="submit" type="submit" disabled>预览买入</button>
+          <div id="message" role="status">请先连接 Bitget 统一账户 API。</div>
+          <div id="lookupRow" hidden>
+            <input
+              id="clientOid"
+              aria-label="客户订单号"
+              placeholder="输入客户订单号"
+            /><button id="lookup" type="button">查单</button>
+          </div>
+        </form>
+      </aside>
+    </main>
+    <footer>
+      <span id="state">连接中</span><i></i>Bitget 公共行情
+      <div class="grow"></div>
+      TradingView Lightweight Charts™ © 2026 TradingView, Inc.
+    </footer>
+    <dialog id="settingsDialog">
+      <div class="heading">
+        <b>连接 Bitget API</b>
+        <div class="grow"></div>
+        <button id="dismiss" aria-label="关闭">✕</button>
+      </div>
+      <form id="credentials" autocomplete="off">
+        <p>
+          使用统一账户（UTA）的 HMAC 密钥。仅需读取和交易权限，请勿授权提现。
+        </p>
+        <select id="mode" aria-label="交易环境">
+          <option value="demo">模拟盘 · 使用模拟盘 API Key</option>
+          <option value="live">实盘 · 使用真实资金</option>
+        </select>
+        <input
+          id="key"
+          placeholder="API Key"
+          type="password"
+          required
+          autocomplete="off"
+        />
+        <input
+          id="secret"
+          placeholder="Secret Key"
+          type="password"
+          required
+          autocomplete="off"
+        />
+        <input
+          id="phrase"
+          placeholder="Passphrase"
+          type="password"
+          required
+          autocomplete="off"
+        />
+        <label id="liveLabel" hidden
+          ><input
+            type="checkbox"
+            id="liveCheck"
+          />我确认开启实盘，委托会使用真实资金</label
+        >
+        <p>密钥仅在本次应用会话中使用。退出连接不会撤销已提交的委托。</p>
+        <div id="keyError" role="alert"></div>
+        <button id="connect">验证并连接</button>
+      </form>
+    </dialog>
+    <script src="renderer.js"></script>
+  </body>
+</html>
