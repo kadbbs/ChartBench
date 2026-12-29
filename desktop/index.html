@@ -56,8 +56,11 @@
           <div class="heading">
             <b>当前委托</b><span id="orderSymbol"></span>
             <div class="grow"></div>
-            <button id="refresh">刷新委托</button>
+            <button id="lines">隐藏交易线</button
+            ><button id="refresh">刷新委托</button>
           </div>
+          <div id="audit" role="alert" hidden></div>
+          <div id="privateWarning" hidden role="alert"></div>
           <div id="task" hidden>
             <span id="progress" role="status"></span
             ><button id="stop">停止并撤单</button>
@@ -102,6 +105,13 @@
             ><input type="checkbox" id="reduce" />平仓 / 只减仓</label
           >
           <button type="button" id="policy" hidden></button>
+          <label hidden id="activationRow"
+            >止盈触发价<input
+              id="activation"
+              inputmode="decimal"
+              placeholder="留空立即追单"
+            /><span>USDT</span></label
+          >
           <label id="priceLabel"
             >价格<input
               id="price"
@@ -118,6 +128,8 @@
               placeholder="输入委托数量"
               required /><span id="qtyUnit"></span
           ></label>
+          <button type="button" id="protect" hidden></button>
+          <small id="estimate" hidden></small>
           <button id="submit" type="submit" disabled>预览买入</button>
           <div id="message" role="status">请先连接 Bitget 统一账户 API。</div>
           <div id="lookupRow" hidden>
@@ -135,6 +147,25 @@
       <div class="grow"></div>
       TradingView Lightweight Charts™ © 2026 TradingView, Inc.
     </footer>
+    <dialog id="guardDialog">
+      <div class="heading">
+        <b id="guardTitle"></b>
+        <div class="grow"></div>
+        <button id="exitGuard" aria-label="关闭">✕</button>
+      </div>
+      <form id="guardForm">
+        <div id="legs"></div>
+        <p>
+          仅适用于空仓且无挂单的合约。预设按确认框参考价固定，金额按全部开仓数量估算，不含费用。ATR
+          使用当前周期最近 14 根已结束 K 线。
+        </p>
+        <p id="guardAlert" role="alert"></p>
+        <div class="choice">
+          <button id="clearGuard" type="button">关闭全部保护预设</button
+          ><button>保存预设</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="policyDialog">
       <div class="heading">
         <b id="policyTitle"></b>

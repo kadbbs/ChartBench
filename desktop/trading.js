@@ -271,6 +271,7 @@ export class Trading {
     this.busy = true
     try {
       if (action === 'disconnect') {
+        this.account?.guard?.close()
         this.account = null
         return
       }
@@ -279,6 +280,7 @@ export class Trading {
       if (action === 'connect') {
         const next = this.create(data.keys)
         const orders = await next.pending(market)
+        this.account?.guard?.close()
         this.account = next
         return { orders, mode: next.mode }
       }
@@ -288,9 +290,23 @@ export class Trading {
       if (action === 'lookup') return a.lookup(data.clientOid)
       const env = a.mode === 'live' ? '实盘 · 真实资金' : '模拟盘'
       if (action === 'place') {
-        const order = orderDraft(market, data, await a.rules(market))
-        if (!(await this.confirm(env + ' · 确认下单', describe(order))))
+        const spec = await a.rules(market)
+        const order = orderDraft(market, data, spec)
+        const plan = data.protection
+          ? await a.guard.prepare(market, data, spec, order.price)
+          : null
+        if (
+          !(await this.confirm(
+            env + ' · 确认下单',
+            describe(order) + (plan?.detail || ''),
+          ))
+        )
           return { skipped: true }
+        if (this.account !== a) throw Error('交易会话已结束')
+        if (plan) {
+          await a.guard.checkStart(plan)
+          a.guard.arm(plan, order)
+        }
         try {
           const result = await a.call(
             'POST',
@@ -301,6 +317,31 @@ export class Trading {
         } catch (err) {
           return { clientOid: order.clientOid, error: err.message }
         }
+      }
+      if (action === 'cancelProtection') {
+        const row = (await a.guard.strategies(market)).find(
+          (x) => x.orderId === data.orderId && x.orderId,
+        )
+        if (!row) throw Error('保护单已变化，请刷新')
+        if (
+          !(await this.confirm(
+            env + ' · 保护单撤单',
+            [
+              market.symbol,
+              '撤销整张策略单，仓位可能失去保护',
+              '止盈 ' +
+                (row.takeProfit || '—') +
+                ' · 止损 ' +
+                (row.stopLoss || '—'),
+              row.orderId,
+            ].join('\n'),
+          ))
+        )
+          return { skipped: true }
+        await a.call('POST', '/api/v3/trade/cancel-strategy-order', {
+          orderId: row.orderId,
+        })
+        return { orderId: row.orderId }
       }
       if (action === 'cancel') {
         const order = (await a.pending(market)).find(

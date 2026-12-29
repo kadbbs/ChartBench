@@ -363,7 +363,40 @@ export function graph() {
     if (shapes.length) requestAnimationFrame(paint)
   })
   select(0)
+  const tradeLines = new Map()
+  function levels(items) {
+    const keys = new Set(items.map((item) => item.key))
+    for (const [key, pair] of tradeLines) {
+      if (keys.has(key)) continue
+      candle.removePriceLine(pair[0])
+      line.removePriceLine(pair[1])
+      tradeLines.delete(key)
+    }
+    for (const { key, price, title, color, lineStyle = 2 } of items) {
+      const opts = {
+        price: Number(price),
+        title,
+        color,
+        lineWidth: 1,
+        lineStyle,
+        axisLabelVisible: true,
+      }
+      const pair = tradeLines.get(key)
+      if (pair) pair.forEach((item) => item.applyOptions(opts))
+      else
+        tradeLines.set(key, [
+          candle.createPriceLine(opts),
+          line.createPriceLine(opts),
+        ])
+    }
+  }
   return {
+    levels,
+    yForPrice: (price) => (mode ? line : candle).priceToCoordinate(+price),
+    priceForY: (y) =>
+      y >= 0 && y < panes[0].getHeight()
+        ? (mode ? line : candle).coordinateToPrice(y)
+        : null,
     apply,
     reset,
     visible,

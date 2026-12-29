@@ -285,3 +285,100 @@ dialog {
 #ticket {
   flex-shrink: 0;
 }
+#guardDialog {
+  width: 470px;
+  max-height: 92vh;
+  overflow: auto;
+}
+#guardForm fieldset {
+  margin: 0 0 10px;
+  padding: 8px 14px;
+  border: 1px solid #303d51;
+  border-radius: 8px;
+}
+#guardForm p,
+#estimate {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #a6b5cb;
+  margin: 4px 0;
+}
+#guardForm label {
+  height: 44px;
+}
+#guardForm label input,
+#guardForm label select {
+  width: 196px;
+}
+#guardForm button:last-child {
+  background: #356cef;
+}
+.legRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 7px 0;
+}
+.legRow > input {
+  flex: 1;
+}
+.legRow > span:first-child {
+  width: 40px;
+}
+.share input {
+  width: 65px;
+  margin-right: 4px;
+}
+#guardAlert,
+#privateWarning {
+  color: #ffb583 !important;
+}
+#privateWarning {
+  background: #3e3028;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 4px 14px;
+  user-select: text;
+}
+#lines,
+.positionRow button {
+  color: #91b6fc;
+}
+.positionRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 16px;
+  font-size: 12px;
+  color: #bacaf3;
+  border-bottom: 1px solid #222b38;
+}
+#protect {
+  background: #202e42;
+  color: #acc7ff;
+  height: auto;
+  padding: 8px;
+  font-size: 12px;
+  white-space: normal;
+}
+#guardForm {
+  grid-template-columns: minmax(0, 1fr);
+}
+#guardForm fieldset,
+.legRow > input {
+  min-width: 0;
+}
+.legRow > input {
+  width: 0;
+}
+#guardForm input:disabled {
+  opacity: 0.5;
+}
+
+#audit {
+  padding: 6px 14px;
+  color: #ffbac3;
+  background: #4c272e;
+  font-size: 12px;
+}

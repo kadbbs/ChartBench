@@ -1,3 +1,4 @@
+import { guardPanel } from './guard-ui.js'
 import { graph } from '../web/chart.js'
 const $ = (id) => document.getElementById(id)
 const api = window.pulse
@@ -13,6 +14,129 @@ let instruments,
   quote,
   depth,
   scheduled
+let visible = true,
+  current = [],
+  chasing,
+  generation = 0
+const panel = guardPanel(
+  chart,
+  invoke,
+  () => ({ mode, asset, side, frame, busy, visible }),
+  redrawLevels,
+)
+function redrawLevels() {
+  const rows = [...current, ...panel.lines()]
+  if (
+    chasing &&
+    (!chasing.clientOid ||
+      !current.some((x) => x.clientOid === chasing.clientOid))
+  )
+    rows.push(chasing)
+  chart.levels(visible ? rows : [])
+}
+$('lines').onclick = () => {
+  visible = !visible
+  $('lines').textContent = visible ? '隐藏交易线' : '显示交易线'
+  redrawLevels()
+}
+function warn(text) {
+  $('privateWarning').textContent = text
+  $('privateWarning').hidden = !text
+}
+api.account((data) => {
+  if (!mode) return
+  if (data.warning) warn(data.warning)
+  if (data.refresh) scheduleRefresh()
+})
+function renderDetails(positions = [], strategies = []) {
+  const box = $('orderList')
+  if (positions.length || strategies.length)
+    box.querySelector('.empty')?.remove()
+  for (const row of positions) {
+    const long = row.posSide === 'long'
+    const line = document.createElement('div')
+    line.className = 'positionRow'
+    const title = (long ? '多仓 ' : '空仓 ') + row.total
+    line.textContent =
+      title +
+      ' · 均价 ' +
+      row.avgPrice +
+      ' · 可平 ' +
+      row.available +
+      ' · 浮盈亏 ' +
+      (row.unrealisedPnl ?? '—') +
+      ' USDT'
+    box.prepend(line)
+    if (+row.avgPrice > 0)
+      current.push({
+        key: 'position' + row.posSide,
+        price: row.avgPrice,
+        title,
+        color: '#65a3ff',
+        lineStyle: 0,
+      })
+  }
+  for (const row of strategies) {
+    const line = document.createElement('div')
+    line.className = 'positionRow'
+    const labels = []
+    if (row.type === 'trailing_stop') {
+      const t = row.trailingStopParams?.[0] ?? row.trailingStopParams
+      const title =
+        '追踪激活 · 回撤 ' +
+        (t?.trailVariance || '—') +
+        (t?.trailType === 'ratio' ? '%' : '')
+      labels.push(title + ' @ ' + (t?.activationPrice || '—'))
+      if (+t?.activationPrice > 0)
+        current.push({
+          key: 'trailing' + row.orderId,
+          price: t.activationPrice,
+          title,
+          color: '#d3a3ff',
+        })
+    }
+    for (const [key, name, color] of [
+      ['takeProfit', '止盈', '#25c99e'],
+      ['stopLoss', '止损', '#ff6577'],
+    ]) {
+      if (!(+row[key] > 0)) continue
+      const id = key === 'takeProfit' ? 'tp' : 'sl'
+      const title =
+        name +
+        ' · ' +
+        (row[id + 'TriggerBy'] === 'mark' ? '标记' : '最新') +
+        (row[id + 'OrderType'] === 'limit'
+          ? '限价 ' + row[id + 'LimitPrice']
+          : '市价')
+      labels.push(title + ' @ ' + row[key])
+      current.push({
+        key: key + row.orderId,
+        price: row[key],
+        title,
+        color,
+        lineStyle: 3,
+      })
+    }
+    line.textContent =
+      labels.join(' / ') +
+      ' · ' +
+      (row.qty && +row.qty ? '数量 ' + row.qty : '仓位保护')
+    const cancel = document.createElement('button')
+    cancel.textContent = '撤保护'
+    cancel.onclick = () =>
+      act(async () => {
+        const r = await invoke('cancelProtection', { orderId: row.orderId })
+        if (!r.skipped) {
+          message('已请求撤销保护单，请核对剩余仓位')
+          await loadOrders()
+        }
+      })
+    line.append(cancel)
+    box.append(line)
+  }
+  redrawLevels()
+}
+
 const rawBars = new Map()
 let snapshot = false
 const message = (text, error = false) => {
@@ -88,6 +212,24 @@ $('policyForm').onsubmit = (e) => {
   $('policyDialog').close()
 }
 api.progress((d) => {
+  chasing =
+    !d.done && +d.price > 0
+      ? {
+          key: 'chase',
+          price: d.price,
+          title: '追单目标',
+          clientOid: d.clientOid,
+          color: '#c796ff',
+        }
+      : null
+  if (!d.done && d.activation)
+    chasing = {
+      key: 'activation',
+      price: d.activation,
+      title: '本机等待止盈',
+      color: '#c796ff',
+    }
+  redrawLevels()
   $('task').hidden = false
   $('stop').hidden = d.done
   if (d.clientOid) $('clientOid').value = d.clientOid
@@ -117,6 +259,8 @@ function setState() {
   $('keys').textContent = mode ? '断开 API' : '连接 API'
   $('lookupRow').hidden = !mode
   for (const id of [
+    'activation',
+    'protect',
     'policy',
     'keys',
     'symbol',
@@ -145,6 +289,8 @@ function updateTicket() {
   $('chaseOption').disabled = !supported
   if (!supported && $('type').value === 'chase') $('type').value = 'limit'
   const chase = $('type').value === 'chase'
+  $('activationRow').hidden = !chase || !isClose()
+  $('activation').value = ''
   $('policy').hidden = !chase
   if (chase) showPolicy()
   const amount = !perp && market && side === 'buy'
@@ -157,6 +303,8 @@ function updateTicket() {
   $('buy').classList.toggle('chosen', side === 'buy')
   $('sell').classList.toggle('chosen', side === 'sell')
   const reduce = $('reduce').checked
+  $('protect').hidden = !supported || reduce
+  panel.update()
   const dir = side === 'buy' ? '买入' : '卖出'
   const intent =
     $('position').value === 'hedge'
@@ -181,6 +329,7 @@ for (let i = 0; i < 10; i++) {
       updateTicket()
     }
     $('price').value = row.value
+    panel.update()
   }
   cells.push({ row, labels })
   $('depth').append(row)
@@ -247,6 +396,7 @@ function choose() {
   const id = 'BITGET:' + $('venue').value + ':' + $('symbol').value
   if (asset?.id !== id) {
     $('task').hidden = true
+    $('audit').hidden = true
     asset = instruments.find((i) => i.id === id)
     $('price').value = ''
     $('reduce').checked = false
@@ -269,9 +419,23 @@ function choose() {
   for (const b of $('frames').children)
     b.classList.toggle('active', b.value === frame)
   chart.change(asset.symbol, frame, asset.precision)
+  panel.update()
   api.select(id, frame, ++revision).catch(() => message('行情连接失败', true))
 }
 function renderOrders(rows) {
+  current = rows
+    .filter((r) => +r.price > 0)
+    .map((r) => ({
+      key: 'order' + r.orderId,
+      price: r.price,
+      clientOid: r.clientOid,
+      title:
+        (r.makerTarget ? '止盈 · ' : '') +
+        (r.side === 'buy' ? '买 ' : '卖 ') +
+        r.qty,
+      color: r.makerTarget || r.side === 'buy' ? '#24c7a0' : '#fd6779',
+    }))
+  redrawLevels()
   const box = $('orderList')
   box.replaceChildren()
   if (!rows.length) {
@@ -289,7 +453,7 @@ function renderOrders(rows) {
     line.title = row.orderId
     for (const value of [
       row.symbol,
-      row.side === 'buy' ? '买入' : '卖出',
+      (row.makerTarget ? '止盈 ' : '') + (row.side === 'buy' ? '买入' : '卖出'),
       row.price || '市价',
       '委托 ' + row.qty,
       '已成交 ' + row.cumExecQty,
@@ -328,13 +492,40 @@ async function act(work) {
   } finally {
     busy = false
     setState()
+    panel.update()
+  }
+}
+let refreshing = false,
+  refreshAgain = false
+async function scheduleRefresh() {
+  if (refreshing) {
+    refreshAgain = true
+    return
+  }
+  refreshing = true
+  try {
+    do {
+      refreshAgain = false
+      await loadOrders()
+    } while (refreshAgain && mode)
+  } finally {
+    refreshing = false
   }
 }
 async function loadOrders() {
+  const n = ++generation
+  const id = asset.id
   try {
-    renderOrders(await invoke('pending'))
+    const result = await invoke('snapshot')
+    if (n !== generation || id !== asset.id || !mode) return
+    renderOrders(result.orders)
+    renderDetails(result.positions, result.strategies)
+    $('audit').textContent = result.audit || ''
+    $('audit').hidden = !result.audit
+    if (result.warning) warn(result.warning)
   } catch (err) {
-    $('orderList').textContent = '委托查询失败 · ' + err.message
+    if (n !== generation || id !== asset.id || !mode) return
+    warn('交易数据可能过期 · ' + err.message)
   }
 }
 function refresh() {
@@ -346,11 +537,16 @@ $('keys').onclick = () => {
     return act(async () => {
       await invoke('disconnect')
       $('task').hidden = true
+      generation++
+      warn('')
+      $('audit').hidden = true
       mode = null
       $('clientOid').value = ''
       renderOrders([])
       updateTicket()
-      message('已断开 API，现有订单仍由交易所处理。')
+      message(
+        '已断开 API，客户端联动已停止。已有订单仍由交易所处理，请核对持仓。',
+      )
     })
   $('credentials').reset()
   $('mode').onchange()
@@ -384,6 +580,7 @@ $('credentials').onsubmit = (e) => {
       mode = result.mode
       $('settingsDialog').close()
       renderOrders(result.orders)
+      await loadOrders()
       updateTicket()
       message('已连接，委托前需再次确认。')
     } catch (err) {
@@ -397,6 +594,8 @@ $('ticket').onsubmit = (e) => {
   act(async () => {
     const type = $('type').value
     const chase = type === 'chase'
+    panel.update()
+    $('task').hidden = !chase
     if (chase) {
       $('task').hidden = false
       $('stop').hidden = false
@@ -406,6 +605,10 @@ $('ticket').onsubmit = (e) => {
     let result
     try {
       result = await invoke(chase ? 'chase' : 'place', {
+        activation:
+          chase && isClose() ? $('activation').value.trim() : undefined,
+        protection: panel.selected(),
+        frame,
         strategy: chase ? policy() : undefined,
         postOnly: type === 'post',
         side,
@@ -423,6 +626,7 @@ $('ticket').onsubmit = (e) => {
       throw err
     }
     if (chase) {
+      $('activation').value = ''
       $('qty').value = ''
       await loadOrders()
       return

@@ -39,6 +39,11 @@ export class Chase {
       config: input.strategy,
     })
     this.buy = input.side === 'buy'
+    if (input.activation) {
+      if (input.reduce !== true || !decimal(input.activation))
+        throw Error('到价追单仅用于平仓')
+      this.activation = decimal(input.activation)
+    }
     this.remaining = decimal(input.qty)
     this.count = 0
     this.last = 0
@@ -58,6 +63,7 @@ export class Chase {
       ),
       clientOid: this.current?.order.clientOid ?? this.lastId,
       price: this.current?.order.price,
+      activation: this.waiting ? this.input.activation : undefined,
     })
   }
   stop(reason = '手动停止') {
@@ -83,6 +89,7 @@ export class Chase {
     if (!decimal(bid) || decimal(bid) >= decimal(ask))
       return this.stop('盘口无效')
     this.ts = ts
+    this.counter = this.buy ? ask : bid
     const next = this.buy ? bid : ask
     const changed = next !== this.price
     this.price = next
@@ -132,6 +139,7 @@ export class Chase {
       (status === 'filled' && filled !== this.remaining)
     )
       return this.stop('成交数量异常')
+    if (this.plan) this.account.guard.event(row)
     c.filled = filled
     if (cancelled || status === 'filled')
       c.terminal = { status, reason: row.cancelReason }
@@ -193,6 +201,7 @@ export class Chase {
       },
       this.spec,
     )
+    if (this.plan) this.account.guard.arm(this.plan, order)
     this.current = { order, filled: 0n }
     this.lastId = order.clientOid
     this.count++
@@ -272,6 +281,43 @@ export class Chase {
       await this.place()
     }
   }
+  async closingPosition() {
+    const rows = await this.account.guard.positions(this.market)
+    const row = rows.find((p) => p.posSide === (this.buy ? 'short' : 'long'))
+    if (
+      !row?.createdTime ||
+      row.holdMode !==
+        (this.input.positionMode === 'one' ? 'one_way_mode' : 'hedge_mode') ||
+      decimal(row.available) < this.remaining
+    )
+      throw Error('请核对持仓模式、方向和可平数量')
+    return row
+  }
+  async activate(position) {
+    const expires = Date.now() + 15 * 60 * 1000
+    this.waiting = true
+    this.report('等待止盈触发 ' + this.input.activation)
+    try {
+      while (!this.reason) {
+        if (Date.now() >= expires) throw Error('等待触发超时，已停止')
+        if (Math.abs(Date.now() - this.ts) > 4000)
+          throw Error('盘口过期，已停止')
+        if (
+          (decimal(this.counter) - this.activation) * (this.buy ? -1n : 1n) >=
+          0n
+        ) {
+          const current = await this.closingPosition()
+          if (current.createdTime !== position.createdTime)
+            throw Error('持仓已变化，停止追单')
+          this.anchor = this.activation
+          return
+        }
+        await this.wait(Math.min(this.ts + 4001, expires) - Date.now())
+      }
+    } finally {
+      this.waiting = false
+    }
+  }
   async run(confirm, env) {
     this.spec = await this.account.rules(this.market)
     if (this.reason) throw Error(this.reason)
@@ -280,6 +326,17 @@ export class Chase {
       decimal(this.spec.priceMultiplier || '0') ||
       10n ** BigInt(18 - Number(this.spec.pricePrecision))
     this.threshold = step * BigInt(ticks)
+    let position
+    if (this.activation) {
+      if (this.activation % step) throw Error('触发价不符合最小变动单位')
+      position = await this.closingPosition()
+      if (
+        (this.activation - decimal(position.avgPrice)) *
+          (this.buy ? -1n : 1n) <=
+        0n
+      )
+        throw Error('止盈触发价须位于持仓均价的盈利方向')
+    }
     const close = this.connect(this.account, this.market.symbol, this)
     let state = '已取消'
     try {
@@ -305,9 +362,21 @@ export class Chase {
         },
         this.spec,
       )
+      if (this.input.protection)
+        this.plan = await this.account.guard.prepare(
+          this.market,
+          this.input,
+          this.spec,
+          draft.price,
+        )
       const detail = [
-        describe(draft),
-        '以上为参考价。确认后按最新同向一价追单。',
+        describe(draft) + (this.plan?.detail || ''),
+        this.activation
+          ? '本机等待最多 15 分钟。' +
+            (this.buy ? '卖一 ≤ ' : '买一 ≥ ') +
+            this.input.activation +
+            ' 时开始追单，已满足则立即启动。偏离上限以触发价为准，计时从启动追单开始。'
+          : '以上为参考价。确认后按最新同向一价追单。',
         '落后 ' +
           ticks +
           ' 跳改价 · 最小间隔 ' +
@@ -323,6 +392,8 @@ export class Chase {
         '断线或异常时停止，请自行核对交易所委托。',
       ].join('\n')
       if (!(await confirm(env + ' · 确认追单', detail))) return
+      if (this.plan) await this.account.guard.checkStart(this.plan)
+      if (this.activation) await this.activate(position)
       state = await this.execute()
     } catch (err) {
       state = err.message

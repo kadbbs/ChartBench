@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 import { sources } from '../market/config.js'
 import { Engine } from '../market/engine.js'
 import { Gateway } from '../gateway.js'
+import { Protection, atr14, protectionPlan } from './protection.js'
 import { Chase } from './chase.js'
 import { Trading, categories } from './trading.js'
 
@@ -39,6 +40,7 @@ function closeSession() {
   task?.stop('窗口关闭')
   connection?.emit('close')
   connection = null
+  trading.account?.guard?.close()
   trading.account = null
 }
 const trading = new Trading(markets, async (message, detail) => {
@@ -83,6 +85,41 @@ ipcMain.handle('trade', async (e, action, data) => {
       task?.stop()
       return {}
     }
+    if (action === 'preview') {
+      const market = markets.get(data.id),
+        item = instruments.get(data.id)
+      const state = gateways.get(data.id).engine.states.get(data.id)
+      const price = data.price || String(state.quote?.price || 0)
+      const plan = protectionPlan(
+        market,
+        data,
+        { pricePrecision: item.precision, quantityPrecision: 8 },
+        price,
+        () => atr14(state.groups.get(data.frame)?.series.rows),
+      )
+      return {
+        value: {
+          tp: plan.preset.takeProfit,
+          sl: plan.preset.stopLoss,
+          targets: plan.levels.map((x) => x.price),
+        },
+      }
+    }
+    if (action === 'snapshot') {
+      const a = trading.account,
+        market = markets.get(data.id)
+      if (!a || a.mode !== data.mode || !market) throw Error('交易环境不可用')
+      const [orders, detail] = await Promise.all([
+        a.pending(market),
+        a.guard
+          .snapshot(market)
+          .catch((err) => ({ warning: '持仓或保护单不可用 · ' + err.message })),
+      ])
+      for (const order of orders)
+        order.makerTarget = a.guard.exits.has(order.clientOid)
+      const audit = detail.positions ? a.guard.audit(market, detail) : undefined
+      return { value: { orders, ...detail, audit } }
+    }
     if (task) throw Error('请先停止当前追单')
     if (action === 'chase') {
       const account = trading.account
@@ -102,7 +139,26 @@ ipcMain.handle('trade', async (e, action, data) => {
         task = null
       }
     }
-    return { value: await trading.run(action, data) }
+    const value = await trading.run(action, data)
+    if (action === 'connect') {
+      const account = trading.account
+      account.guard = new Protection(
+        account,
+        (d) => {
+          if (account === trading.account && !e.sender.isDestroyed())
+            e.sender.send('account', d)
+        },
+        (id, frame) =>
+          atr14(
+            gateways.get(id).engine.states.get(id).groups.get(frame)?.series
+              .rows,
+          ),
+        (plan, reason) => {
+          if (task?.plan === plan) task.stop(reason)
+        },
+      )
+    }
+    return { value }
   } catch (error) {
     return { error: error.message }
   }

@@ -79,6 +79,9 @@ try {
   await app.evaluate(({ dialog }) => {
     const real = globalThis.fetch
     globalThis.mockOrders = []
+    globalThis.channels = {}
+    globalThis.mockPositions = []
+    globalThis.mockGuards = []
     const Native = globalThis.WebSocket
     globalThis.WebSocket = class {
       constructor(url) {
@@ -100,7 +103,11 @@ try {
             arg,
             data: [{ a: [['50000.1']], b: [['50000']], ts: Date.now() }],
           })
-        else globalThis.pushOrder = (row) => send({ arg, data: [row] })
+        else {
+          const push = (row) => send({ arg, data: [row] })
+          if (arg.topic === 'order') globalThis.pushOrder = push
+          globalThis.channels[arg.topic] ??= push
+        }
       }
     }
     globalThis.fetch = async (url, options) => {
@@ -119,12 +126,16 @@ try {
             minOrderQty: '0.0001',
           },
         ])
+      if (url.includes('/current-position'))
+        return out({ list: globalThis.mockPositions })
+      if (url.includes('/unfilled-strategy-orders'))
+        return out(globalThis.mockGuards)
       if (url.includes('/unfilled-orders'))
         return out({ list: globalThis.mockOrders })
       if (url.endsWith('/place-order')) {
         const item = {
           ...JSON.parse(options.body),
-          orderId: '123',
+          orderId: String(123 + globalThis.mockOrders.length),
           cumExecQty: '0',
         }
         globalThis.mockOrders.push(item)
@@ -178,6 +189,80 @@ try {
     document.querySelector('#progress').textContent.includes('手动停止'),
   )
   assert.deepEqual(await app.evaluate(() => globalThis.mockOrders), [])
+  await page.click('#reduce')
+  await page.click('#buy')
+  await page.selectOption('#type', 'limit')
+  await page.click('#protect')
+  await page.selectOption('#tpmode', 'maker')
+  await page.fill('#tpvalue', '1')
+  await page.selectOption('#slmode', 'market')
+  await page.selectOption('#sltrigger', 'mark')
+  await page.fill('#slvalue', '0.5')
+  assert.ok(
+    await page
+      .locator('#guardDialog')
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  )
+  await page.screenshot({ path: '/tmp/pulse-guard.png' })
+  await page.click('#guardForm button:last-child')
+  await page.fill('#price', '50000')
+  await page.fill('#qty', '0.01')
+  await page.waitForFunction(() =>
+    document.querySelector('#estimate').textContent.includes('可拖动'),
+  )
+  await page.click('#submit')
+  await page.waitForSelector('.order')
+  const entry = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(entry.stopLoss, '49750')
+  assert.equal(entry.slTriggerBy, 'mark')
+  assert.equal(entry.slOrderType, 'market')
+  assert.equal(entry.takeProfit, undefined)
+  await app.evaluate(() => {
+    const row = globalThis.mockOrders[0]
+    globalThis.mockPositions = [
+      {
+        ...row,
+        posSide: 'long',
+        avgPrice: row.price,
+        available: '0.003',
+        total: '0.003',
+      },
+    ]
+    globalThis.mockGuards = [
+      { ...row, side: 'sell', orderId: '999', qty: '0.003' },
+    ]
+    row.cumExecQty = '0.003'
+    globalThis.channels.order({
+      ...row,
+      cumExecQty: '0.003',
+      orderStatus: 'partially_filled',
+    })
+  })
+  await page.waitForFunction(
+    () => document.querySelectorAll('.order').length === 2,
+  )
+  const tp = await app.evaluate(() => globalThis.mockOrders[1])
+  assert.equal(tp.timeInForce, 'post_only')
+  assert.equal(tp.price, '50500')
+  assert.equal(tp.side, 'sell')
+  assert.equal(tp.posSide, 'long')
+  assert.equal(tp.qty, '0.003')
+  assert.match(await page.innerText('#orderList'), /止损/)
+  assert.match(await page.innerText('#orderList'), /止盈 卖出/)
+  assert.equal(await page.isVisible('#audit'), false)
+  await page.screenshot({ path: '/tmp/pulse-guard-orders.png' })
+  await app.evaluate(() => {
+    globalThis.mockGuards = []
+    globalThis.channels['strategy-order']({
+      ...globalThis.mockOrders[0],
+      status: 'cancelled',
+    })
+  })
+  await page.waitForSelector('#audit')
+  assert.match(await page.innerText('#audit'), /止损/)
+  await page.click('#lines')
+  await page.click('#kind')
+  await page.click('#lines')
   await page.click('#keys')
   await page.waitForFunction(
     () => document.getElementById('keys').textContent === '连接 API',
