@@ -46,7 +46,8 @@ jobs:
             target: linux-x64
           - os: windows-2025
             target: win32-x64
-          - os: macos-15
+          # Cross-package on Intel so neither Mac build needs an ARM runner.
+          - os: macos-15-intel
             target: darwin-arm64
           - os: macos-15-intel
             target: darwin-x64
@@ -67,7 +68,18 @@ jobs:
         if: env.VERSION != ''
         shell: bash
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
-      - run: npm run desktop:pack
+      - name: Package for the requested platform and architecture
+        shell: bash
+        run: npm run desktop:pack -- "${TARGET%-*}" "${TARGET##*-}"
+      - name: Check macOS executable architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          expected=arm64
+          if [[ "$TARGET" == darwin-x64 ]]; then expected=x86_64; fi
+          binary="release/Pulse-$TARGET/Pulse.app/Contents/MacOS/Pulse"
+          file "$binary"
+          test "$(lipo -archs "$binary")" = "$expected"
       - name: Archive Windows
         if: runner.os == 'Windows'
         working-directory: release

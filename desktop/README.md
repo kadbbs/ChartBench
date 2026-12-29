@@ -80,7 +80,7 @@ npm run desktop:pack -- linux x64
 
 [Desktop tag build](../.github/workflows/desktop.yml) 在远端新建标签时运行。标签指向的提交需要包含工作流文件。普通分支推送、移动标签和删除标签不会启动打包。
 
-先执行单元测试，通过后在对应系统并行构建 Windows x64、Linux x64、macOS Apple Silicon 和 macOS Intel 四个 ZIP。可在 Actions 对应运行的 Artifacts 下载，保留 14 天。
+先执行单元测试，通过后在对应系统并行构建 Windows x64、Linux x64、macOS Apple Silicon 和 macOS Intel 四个 ZIP。两个 macOS 任务均使用 Intel 运行器，显式指定目标架构，打包后用 lipo 检查主程序架构。可在 Actions 对应运行的 Artifacts 下载，保留 14 天。
 
 | 标签示例 | 构建版本 | 发布位置 |
 | --- | --- | --- |
