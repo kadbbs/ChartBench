@@ -58,6 +58,10 @@
             <div class="grow"></div>
             <button id="refresh">刷新委托</button>
           </div>
+          <div id="task" hidden>
+            <span id="progress" role="status"></span
+            ><button id="stop">停止并撤单</button>
+          </div>
           <div id="orderList"></div>
         </div>
       </section>
@@ -85,6 +89,8 @@
           <div class="choice">
             <select aria-label="订单类型" id="type">
               <option value="limit">限价委托 · GTC</option>
+              <option value="post">限价 · Post Only</option>
+              <option id="chaseOption" value="chase" disabled>智能追单</option>
               <option value="market">市价委托</option>
             </select>
             <select aria-label="持仓模式" hidden id="position">
@@ -95,6 +101,7 @@
           <label id="reduceLabel" hidden
             ><input type="checkbox" id="reduce" />平仓 / 只减仓</label
           >
+          <button type="button" id="policy" hidden></button>
           <label id="priceLabel"
             >价格<input
               id="price"
@@ -128,6 +135,57 @@
       <div class="grow"></div>
       TradingView Lightweight Charts™ © 2026 TradingView, Inc.
     </footer>
+    <dialog id="policyDialog">
+      <div class="heading">
+        <b id="policyTitle"></b>
+        <div class="grow"></div>
+        <button id="exitPolicy" aria-label="关闭">✕</button>
+      </div>
+      <form id="policyForm">
+        <label
+          >落后几跳时改价<input
+            type="number"
+            required
+            min="1"
+            max="1000"
+            id="ticks"
+        /></label>
+        <small>1 跳紧跟同向一价，增加跳数可以减少撤单。</small>
+        <label
+          >最小改单间隔（毫秒）<input
+            type="number"
+            required
+            min="250"
+            max="10000"
+            id="interval"
+        /></label>
+        <label
+          >最大追价偏离（%）<input
+            type="number"
+            required
+            min="0.0001"
+            max="5"
+            step="0.0001"
+            id="cap"
+        /></label>
+        <label
+          >最长等待（秒）<input
+            type="number"
+            required
+            min="1"
+            max="300"
+            id="seconds"
+        /></label>
+        <label id="takerRow"
+          ><input type="checkbox" id="taker" />超时自动市价平掉剩余数量</label
+        >
+        <small id="policyNote"></small>
+        <div class="choice">
+          <button type="button" id="defaults">恢复默认</button
+          ><button>保存设置</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="settingsDialog">
       <div class="heading">
         <b>连接 Bitget API</b>

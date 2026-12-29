@@ -7,5 +7,7 @@ contextBridge.exposeInMainWorld('pulse', {
     ipcRenderer.on('prices', (_event, revision, payload) =>
       handler(revision, payload),
     ),
+  progress: (handler) =>
+    ipcRenderer.on('progress', (_event, data) => handler(data)),
   trade: (action, data) => ipcRenderer.invoke('trade', action, data),
 })

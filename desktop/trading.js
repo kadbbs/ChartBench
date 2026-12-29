@@ -133,6 +133,7 @@ function summary(row) {
     orderStatus,
     status,
     cumExecQty,
+    cancelReason,
     posSide,
     reduceOnly,
   } = row
@@ -147,13 +148,14 @@ function summary(row) {
     orderType,
     status: orderStatus ?? status,
     cumExecQty,
+    cancelReason,
     posSide,
     reduceOnly,
   }
 }
 
 // Fixed-point decimal checks keep the exact strings sent to the exchange.
-function decimal(value, precision = 18) {
+export function decimal(value, precision = 18) {
   if (
     typeof value !== 'string' ||
     !/^(0|[1-9]\d{0,17})(\.\d{1,18})?$/.test(value)
@@ -207,7 +209,7 @@ export function orderDraft(market, input, spec) {
     if (!px) throw Error('限价须大于零')
     checkStep(px, spec.priceMultiplier)
     order.price = price
-    order.timeInForce = 'gtc'
+    order.timeInForce = input.postOnly === true ? 'post_only' : 'gtc'
   }
   if (
     (limit || amount) &&
@@ -248,7 +250,10 @@ export function describe(order) {
     order.orderType === 'limit'
       ? '限价 ' +
         order.price +
-        ' USDT · GTC\n名义金额 ' +
+        (order.timeInForce === 'post_only'
+          ? ' USDT · Post Only'
+          : ' USDT · GTC') +
+        '\n名义金额 ' +
         notional(order.price, order.qty) +
         ' USDT（不含费用）'
       : '市价 · 成交价格可能变化',

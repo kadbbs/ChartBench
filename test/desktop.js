@@ -1,11 +1,18 @@
 import { _electron as electron } from 'playwright'
 import assert from 'node:assert/strict'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+const profile = await mkdtemp(join(tmpdir(), 'pulse-test-'))
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const app = await electron.launch({
   env,
   executablePath: process.env.PULSE_BINARY || undefined,
-  args: process.env.PULSE_BINARY ? [] : ['dist/desktop'],
+  args: [
+    '--user-data-dir=' + profile,
+    ...(process.env.PULSE_BINARY ? [] : ['dist/desktop']),
+  ],
   timeout: 20000,
 })
 try {
@@ -35,6 +42,28 @@ try {
   assert.match(await page.innerText('#submit'), /平多/)
   await page.waitForSelector('#legend b')
   assert.equal(await page.isDisabled('#submit'), true)
+  await page.selectOption('#type', 'chase')
+  await page.click('#policy')
+  await page.click('#defaults')
+  assert.equal(await page.inputValue('#seconds'), '5')
+  assert.equal(await page.isChecked('#taker'), false)
+  await page.check('#taker')
+  await page.fill('#seconds', '8')
+  await page.click('#policyForm button:last-child')
+  await page.click('#reduce')
+  await page.click('#policy')
+  assert.equal(await page.inputValue('#seconds'), '15')
+  assert.equal(await page.isVisible('#takerRow'), false)
+  await page.click('#exitPolicy')
+  await page.click('#reduce')
+  assert.match(await page.innerText('#policy'), /8 秒后转市价/)
+  await page.selectOption('#symbol', 'ETHUSDT')
+  await page.click('#reduce')
+  assert.match(await page.innerText('#policy'), /5 秒后撤单/)
+  await page.selectOption('#symbol', 'BTCUSDT')
+  await page.click('#reduce')
+  assert.match(await page.innerText('#policy'), /8 秒后转市价/)
+  await page.selectOption('#type', 'market')
   await page.click('#keys')
   assert.equal(await page.inputValue('#mode'), 'demo')
   await page.selectOption('#mode', 'live')
@@ -50,6 +79,30 @@ try {
   await app.evaluate(({ dialog }) => {
     const real = globalThis.fetch
     globalThis.mockOrders = []
+    const Native = globalThis.WebSocket
+    globalThis.WebSocket = class {
+      constructor(url) {
+        if (!url.startsWith('wss://wspap.bitget.com/v3/'))
+          return new Native(url)
+        queueMicrotask(() => this.onopen())
+      }
+      close() {}
+      send(raw) {
+        const {
+          op,
+          args: [arg],
+        } = JSON.parse(raw)
+        const send = (msg) => this.onmessage({ data: JSON.stringify(msg) })
+        if (op === 'login') return send({ event: 'login', code: '0' })
+        send({ event: 'subscribe', arg })
+        if (arg.topic === 'books1')
+          send({
+            arg,
+            data: [{ a: [['50000.1']], b: [['50000']], ts: Date.now() }],
+          })
+        else globalThis.pushOrder = (row) => send({ arg, data: [row] })
+      }
+    }
     globalThis.fetch = async (url, options) => {
       if (!url.startsWith('https://api.bitget.com/api/v3/'))
         return real(url, options)
@@ -77,7 +130,15 @@ try {
         globalThis.mockOrders.push(item)
         return out(item)
       }
-      if (url.endsWith('/cancel-order')) return out(globalThis.mockOrders.pop())
+      if (url.endsWith('/cancel-order')) {
+        const row = globalThis.mockOrders.pop()
+        globalThis.pushOrder?.({
+          ...row,
+          orderStatus: 'cancelled',
+          cancelReason: 'normal_cancel',
+        })
+        return out(row)
+      }
       throw Error('unexpected test request')
     }
     dialog.showMessageBox = async (_win, opts) => {
@@ -103,6 +164,20 @@ try {
   assert.equal(state[1].defaultId, 0)
   await page.click('.order button')
   await page.waitForSelector('.order', { state: 'detached' })
+  await page.selectOption('#type', 'chase')
+  await page.fill('#qty', '0.001')
+  await page.click('#submit')
+  await page.waitForFunction(() =>
+    document.querySelector('#progress').textContent.includes('提交 1 次'),
+  )
+  const maker = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(maker.timeInForce, 'post_only')
+  assert.equal(maker.price, '50000.1')
+  await page.click('#stop')
+  await page.waitForFunction(() =>
+    document.querySelector('#progress').textContent.includes('手动停止'),
+  )
+  assert.deepEqual(await app.evaluate(() => globalThis.mockOrders), [])
   await page.click('#keys')
   await page.waitForFunction(
     () => document.getElementById('keys').textContent === '连接 API',

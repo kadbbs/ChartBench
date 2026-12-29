@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 import { sources } from '../market/config.js'
 import { Engine } from '../market/engine.js'
 import { Gateway } from '../gateway.js'
+import { Chase } from './chase.js'
 import { Trading, categories } from './trading.js'
 
 const instruments = new Map(),
@@ -24,7 +25,7 @@ for (const config of sources().filter((s) => s.venue === 'BITGET')) {
 }
 
 const page = pathToFileURL(path.join(__dirname, 'index.html')).href
-let window, connection
+let window, connection, task
 function verify(event) {
   if (
     !window ||
@@ -35,6 +36,7 @@ function verify(event) {
     throw Error('无效窗口')
 }
 function closeSession() {
+  task?.stop('窗口关闭')
   connection?.emit('close')
   connection = null
   trading.account = null
@@ -77,6 +79,29 @@ ipcMain.handle('market', (e, id, frame, revision) => {
 ipcMain.handle('trade', async (e, action, data) => {
   verify(e)
   try {
+    if (action === 'stop') {
+      task?.stop()
+      return {}
+    }
+    if (task) throw Error('请先停止当前追单')
+    if (action === 'chase') {
+      const account = trading.account
+      const market = markets.get(data.id)
+      if (!account || account.mode !== data.mode || !market || trading.busy)
+        throw Error('交易环境不可用')
+      task = new Chase(account, market, data, (progress) => {
+        if (!e.sender.isDestroyed()) e.sender.send('progress', progress)
+      })
+      try {
+        await task.run(
+          trading.confirm,
+          account.mode === 'live' ? '实盘 · 真实资金' : '模拟盘',
+        )
+        return {}
+      } finally {
+        task = null
+      }
+    }
     return { value: await trading.run(action, data) }
   } catch (error) {
     return { error: error.message }
@@ -118,6 +143,12 @@ app.whenReady().then(() => {
       event.preventDefault()
   })
   window.webContents.on('render-process-gone', closeSession)
+  window.on('close', (event) => {
+    if (task) {
+      event.preventDefault()
+      task.stop('窗口请求关闭，已停止追单，请核对后再退出')
+    }
+  })
   window.on('closed', () => {
     closeSession()
     window = null

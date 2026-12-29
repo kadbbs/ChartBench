@@ -243,3 +243,45 @@ dialog {
     padding-right: 10px;
   }
 }
+#policy,
+#task {
+  background: #192840;
+  color: #99bcff;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
+  height: auto;
+  padding: 7px 12px;
+}
+#task,
+#policyForm label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#task {
+  flex-shrink: 0;
+}
+#stop {
+  color: #ff94a3;
+  flex-shrink: 0;
+}
+#policyForm input[type='number'] {
+  width: 112px;
+  text-align: right;
+}
+#policyForm #takerRow {
+  justify-content: start;
+  color: #ffbc6f;
+}
+#policyForm small {
+  line-height: 1.6;
+  color: #adbbcf;
+}
+#policyForm button:last-child {
+  background: #356cef;
+}
+#ticket {
+  flex-shrink: 0;
+}

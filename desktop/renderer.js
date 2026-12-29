@@ -24,6 +24,88 @@ const px = (x) =>
     minimumFractionDigits: asset.precision,
     maximumFractionDigits: asset.precision,
   })
+const isClose = () => $('reduce').checked
+const policyKey = () =>
+  ['chase.v1', mode || 'demo', asset.id, isClose() ? 'close' : 'open'].join('.')
+const defaults = () => ({
+  ticks: 1,
+  interval: 300,
+  cap: isClose() ? '0.02' : '0.03',
+  seconds: isClose() ? 5 : 15,
+  taker: false,
+})
+function policy() {
+  try {
+    return JSON.parse(localStorage.getItem(policyKey())) || defaults()
+  } catch {
+    return defaults()
+  }
+}
+function showPolicy() {
+  const p = policy()
+  $('policy').textContent =
+    (isClose() ? '平仓' : '开仓') +
+    '设置 › ' +
+    p.ticks +
+    ' 跳 · ' +
+    p.cap +
+    '% · ' +
+    p.seconds +
+    ' 秒后' +
+    (p.taker ? '转市价' : '撤单')
+}
+function editPolicy(p) {
+  for (const id of ['ticks', 'interval', 'cap', 'seconds']) $(id).value = p[id]
+  $('taker').checked = isClose() && p.taker
+  $('takerRow').hidden = !isClose()
+}
+$('policy').onclick = () => {
+  $('policyTitle').textContent =
+    asset.symbol +
+    (mode === 'live' ? ' 实盘' : ' 模拟盘') +
+    (isClose() ? ' · 平仓追单' : ' · 开仓追单')
+  $('policyNote').textContent =
+    '偏离以确认框参考价为基准。超过上限停止追单。' +
+    (isClose() ? '市价单会吃单，成交价不受此上限保护。' : '超时撤销剩余挂单。')
+  editPolicy(policy())
+  $('policyDialog').showModal()
+}
+$('exitPolicy').onclick = () => $('policyDialog').close()
+$('defaults').onclick = () => editPolicy(defaults())
+$('policyForm').onsubmit = (e) => {
+  e.preventDefault()
+  localStorage.setItem(
+    policyKey(),
+    JSON.stringify({
+      ticks: +$('ticks').value,
+      interval: +$('interval').value,
+      cap: String(+$('cap').value),
+      seconds: +$('seconds').value,
+      taker: isClose() && $('taker').checked,
+    }),
+  )
+  showPolicy()
+  $('policyDialog').close()
+}
+api.progress((d) => {
+  $('task').hidden = false
+  $('stop').hidden = d.done
+  if (d.clientOid) $('clientOid').value = d.clientOid
+  $('progress').textContent = [
+    d.symbol,
+    (d.side === 'buy' ? '买' : '卖') + (d.reduce ? '平' : '开'),
+    d.state,
+    '成交 ' + d.filled + '/' + d.qty,
+    '提交 ' + d.count + ' 次',
+    d.price ? '挂价 ' + d.price : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  if (d.done) message(d.state)
+})
+$('stop').onclick = () =>
+  invoke('stop').catch((err) => message(err.message, true))
+
 function setState() {
   $('environment').textContent =
     mode === 'live'
@@ -35,6 +117,7 @@ function setState() {
   $('keys').textContent = mode ? '断开 API' : '连接 API'
   $('lookupRow').hidden = !mode
   for (const id of [
+    'policy',
     'keys',
     'symbol',
     'venue',
@@ -58,9 +141,15 @@ function setState() {
 function updateTicket() {
   const perp = $('venue').value === 'PERP',
     market = $('type').value === 'market'
+  const supported = perp && ['BTCUSDT', 'ETHUSDT'].includes(asset.symbol)
+  $('chaseOption').disabled = !supported
+  if (!supported && $('type').value === 'chase') $('type').value = 'limit'
+  const chase = $('type').value === 'chase'
+  $('policy').hidden = !chase
+  if (chase) showPolicy()
   const amount = !perp && market && side === 'buy'
-  $('priceLabel').hidden = market
-  $('price').required = !market
+  $('priceLabel').hidden = market || chase
+  $('price').required = !market && !chase
   $('position').hidden = $('reduceLabel').hidden = !perp
   $('qtyName').textContent = amount ? '金额' : '数量'
   $('qtyUnit').textContent = amount ? 'USDT' : asset.base
@@ -157,6 +246,7 @@ api.listen((rev, payload) => {
 function choose() {
   const id = 'BITGET:' + $('venue').value + ':' + $('symbol').value
   if (asset?.id !== id) {
+    $('task').hidden = true
     asset = instruments.find((i) => i.id === id)
     $('price').value = ''
     $('reduce').checked = false
@@ -255,6 +345,7 @@ $('keys').onclick = () => {
   if (mode)
     return act(async () => {
       await invoke('disconnect')
+      $('task').hidden = true
       mode = null
       $('clientOid').value = ''
       renderOrders([])
@@ -304,14 +395,38 @@ $('ticket').onsubmit = (e) => {
   e.preventDefault()
   if (!mode || !live) return
   act(async () => {
-    const result = await invoke('place', {
-      side,
-      orderType: $('type').value,
-      qty: $('qty').value,
-      price: $('price').value,
-      positionMode: $('position').value,
-      reduce: $('reduce').checked,
-    })
+    const type = $('type').value
+    const chase = type === 'chase'
+    if (chase) {
+      $('task').hidden = false
+      $('stop').hidden = false
+      $('progress').textContent = '正在连接交易通道…'
+      message('正在准备追单…')
+    }
+    let result
+    try {
+      result = await invoke(chase ? 'chase' : 'place', {
+        strategy: chase ? policy() : undefined,
+        postOnly: type === 'post',
+        side,
+        orderType: type === 'post' ? 'limit' : type,
+        qty: $('qty').value,
+        price: $('price').value,
+        positionMode: $('position').value,
+        reduce: $('reduce').checked,
+      })
+    } catch (err) {
+      if (chase) {
+        $('stop').hidden = true
+        $('progress').textContent = err.message
+      }
+      throw err
+    }
+    if (chase) {
+      $('qty').value = ''
+      await loadOrders()
+      return
+    }
     if (result.skipped) return
     $('qty').value = ''
     $('clientOid').value = result.clientOid
