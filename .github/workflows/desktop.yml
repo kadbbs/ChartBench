@@ -1,0 +1,120 @@
+name: Desktop tag build
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - id: tag
+        name: Identify release versions
+        run: |
+          if [[ "$GITHUB_REF_NAME" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?)$ ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          fi
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test
+
+  build:
+    needs: test
+    name: Pulse ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x64
+          - os: windows-2025
+            target: win32-x64
+          - os: macos-15
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Set version in build workspace
+        if: env.VERSION != ''
+        shell: bash
+        run: npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+      - run: npm run desktop:pack
+      - name: Archive Windows
+        if: runner.os == 'Windows'
+        working-directory: release
+        shell: pwsh
+        run: 7z a -tzip -mx=5 "Pulse-$env:TARGET.zip" "Pulse-$env:TARGET"
+      - name: Archive Linux and macOS with symlinks
+        if: runner.os != 'Windows'
+        working-directory: release
+        run: zip -qry "Pulse-$TARGET.zip" "Pulse-$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Pulse-${{ matrix.target }}
+          path: release/Pulse-${{ matrix.target }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    needs: [test, build]
+    if: needs.test.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Pulse-*
+          merge-multiple: true
+          path: packages
+      - name: Verify all four archives
+        working-directory: packages
+        run: |
+          for target in linux-x64 win32-x64 darwin-arm64 darwin-x64; do
+            unzip -tq "Pulse-$target.zip"
+          done
+          sha256sum Pulse-*.zip > SHA256SUMS
+      - name: Publish GitHub release
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Pulse $GITHUB_REF_NAME" \
+            --notes "Windows、macOS、Linux 桌面测试包，未经发布签名或公证。请先使用模拟盘验证。" \
+            "${flags[@]}" Pulse-*.zip SHA256SUMS

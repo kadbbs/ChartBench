@@ -55,6 +55,27 @@ npm run desktop:pack -- linux x64
 
 `npm test` 使用本地模拟接口验证签名、数量规则、仓位方向、确认流程、超时处理和撤单。`npm run desktop:test` 需要图形环境和 Bitget 公开行情网络。测试在独立 Electron 进程中替换私有请求和确认框，不使用真实凭据。
 
+## GitHub Actions 自动构建
+
+[Desktop tag build](../.github/workflows/desktop.yml) 在远端新建标签时运行。标签指向的提交需要包含工作流文件。普通分支推送、移动标签和删除标签不会启动打包。
+
+先执行单元测试，通过后在对应系统并行构建 Windows x64、Linux x64、macOS Apple Silicon 和 macOS Intel 四个 ZIP。可在 Actions 对应运行的 Artifacts 下载，保留 14 天。
+
+| 标签示例 | 构建版本 | 发布位置 |
+| --- | --- | --- |
+| `v1.2.3` 或 `1.2.3` | 1.2.3 | Actions 和正式 Release |
+| `v1.2.3-rc.1` | 1.2.3-rc.1 | Actions 和 Pre-release |
+| `test/desktop-01` | package.json 当前版本 | 仅 Actions |
+
+在准备发布的提交上执行以下命令。示例会创建预发布版，请替换为未使用的版本号。
+
+```bash
+git tag -a v1.2.3-rc.1 -m "Pulse v1.2.3-rc.1"
+git push origin refs/tags/v1.2.3-rc.1
+```
+
+版本号只在构建工作区修改。四个压缩包全部通过校验后才创建 Release，附带 SHA256SUMS。发布任务使用 GitHub 内置令牌的 `contents: write` 权限，无需提供 Bitget 密钥或个人访问令牌。现有同名 Release 不会被覆盖。产物未配置开发者发布签名或 macOS 公证。
+
 ## 接口与边界
 
 - [Bitget UTA 签名](https://www.bitget.com/docs/uta/rest-api) 和 [模拟交易](https://www.bitget.com/docs/uta/demo-trading/rest-api)
