@@ -492,3 +492,13 @@ dialog {
 #ticket {
   padding-top: 6px;
 }
+@media (max-width: 1300px) {
+  nav {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 4px 10px;
+  }
+  #funding {
+    margin-left: auto;
+  }
+}

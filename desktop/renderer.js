@@ -1,3 +1,4 @@
+import { indicatorPanel } from '../web/indicators.js'
 import { guardPanel } from './guard-ui.js'
 import { graph } from '../web/chart.js'
 const $ = (id) => document.getElementById(id)
@@ -868,6 +869,14 @@ $('symbol').onchange = $('venue').onchange = choose
 $('kind').onclick = () =>
   ($('kind').textContent = chart.switchKind() ? '切换 K 线' : '切换折线')
 $('reset').onclick = chart.reset
+$('ind').onclick = () => {
+  indicatorPanel($('indBody'), chart)
+  $('indDialog').showModal()
+}
+$('indClose').onclick = () => $('indDialog').close()
+$('indDialog').onclick = (e) => {
+  if (e.target === $('indDialog')) $('indDialog').close()
+}
 async function start() {
   instruments = await api.instruments()
   for (const item of instruments.filter((i) => i.feed === 'BITGET:SPOT'))

@@ -1,3 +1,4 @@
+import { indicatorPanel } from './indicators.js'
 import btc from 'cryptocurrency-icons/svg/color/btc.svg'
 import eth from 'cryptocurrency-icons/svg/color/eth.svg'
 import sol from 'cryptocurrency-icons/svg/color/sol.svg'
@@ -109,22 +110,7 @@ document.onfullscreenchange = () =>
 for (const id of ['settings', 'ind'])
   $(id).onclick = () => {
     modal(id === 'settings' ? '图表设置' : '技术指标')
-    for (const [key, name] of Object.entries({
-      ma: '移动平均线 MA (7, 25, 99)',
-      vol: '成交量 VOL',
-      macd: 'MACD (12, 26, 9)',
-      grid: '显示网格',
-    })) {
-      if (key === 'grid' && id === 'ind') continue
-      const label = document.createElement('label')
-      label.textContent = name
-      const input = document.createElement('input')
-      input.type = 'checkbox'
-      input.checked = chart.visible[key]
-      input.onchange = () => chart.toggle(key, input.checked)
-      label.append(input)
-      $('body').append(label)
-    }
+    indicatorPanel($('body'), chart, id === 'settings')
   }
 async function run() {
   const requested = new URLSearchParams(location.search).get('market') === 'tq'

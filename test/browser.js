@@ -75,13 +75,27 @@ try {
   await page.waitForSelector('.middle')
   await page.click('#kind')
   await page.click('#ind')
-  await page.locator('input').nth(1).click()
+  await page.uncheck('#body input[name=vol]')
+  await page.uncheck('#body input[name=ma7]')
+  assert.doesNotMatch(await page.innerText('#legend'), /MA7/)
+  assert.match(await page.innerText('#legend'), /MA25/)
   await page.click('#close')
   await page.waitForSelector('#vol', { state: 'hidden' })
   await page.locator('.row').nth(1).click()
   await page.waitForFunction(() =>
     document.querySelector('#legend').textContent.includes('ETHUSDT'),
   )
+  assert.equal(await page.isVisible('#vol'), false)
+  assert.doesNotMatch(await page.innerText('#legend'), /MA7/)
+  await page.click('#ind')
+  await page.click('.toggleIndicators')
+  await page.click('#close')
+  assert.equal(await page.isVisible('#macd'), false)
+  await page.click('#ind')
+  await page.click('.toggleIndicators')
+  await page.click('#close')
+  await page.waitForSelector('#macd')
+  assert.match(await page.innerText('#legend'), /MA7/)
   await page.getByText('5分', { exact: true }).click()
   await page.waitForFunction(() =>
     document.querySelector('#legend').textContent.includes('5分'),

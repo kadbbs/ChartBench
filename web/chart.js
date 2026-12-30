@@ -1,3 +1,4 @@
+import { loadVisibility } from './indicators.js'
 import {
   createChart,
   CandlestickSeries,
@@ -78,7 +79,8 @@ export function graph() {
     lineWidth: 2,
   })
   const series = {}
-  for (const key of ['ma7', 'ma25', 'ma99'])
+  const averages = ['ma7', 'ma25', 'ma99']
+  for (const key of averages)
     series[key] = chart.addSeries(LineSeries, {
       ...plain,
       color: colors[key],
@@ -105,7 +107,37 @@ export function graph() {
     hover,
     rows = new Map(),
     mode = false
-  const visible = { ma: true, vol: true, macd: true, grid: true }
+  const visible = loadVisibility()
+  const group = { volume: 'vol', dif: 'macd', dea: 'macd' }
+  const enabled = (k) => visible[group[k] ?? k]
+  let activeAverages
+  function setVisibility(changes) {
+    Object.assign(visible, changes)
+    activeAverages = averages.filter(enabled)
+    for (const [key, item] of Object.entries(series)) {
+      if (!((group[key] ?? key) in changes)) continue
+      if (averages.includes(key)) item.applyOptions({ visible: enabled(key) })
+      if (rows.size)
+        item.setData(
+          enabled(key)
+            ? Array.from(rows.values(), (b) => pointFor(key, b))
+            : [],
+        )
+    }
+    panes[1].setVisible(visible.vol)
+    panes[2].setVisible(visible.macd)
+    el('vol').hidden = !visible.vol
+    el('macd').hidden = !visible.macd
+    if ('grid' in changes)
+      chart.applyOptions({
+        grid: {
+          vertLines: { visible: visible.grid },
+          horzLines: { visible: visible.grid },
+        },
+      })
+    requestAnimationFrame(position)
+    text(hover || head)
+  }
   function text(b) {
     if (!b) return
     const f = (v) => v?.toFixed(precision) ?? '—'
@@ -136,22 +168,24 @@ export function graph() {
       (b.change > 0 ? '+' : '') +
       b.change.toFixed(2) +
       '%</span>' +
-      (visible.ma ? '<br>' + ['ma7', 'ma25', 'ma99'].map(tag).join('') : '')
-    el('vol').innerHTML =
-      '成交量 <span class="' +
-      cls +
-      '">' +
-      b.volume.toLocaleString('en-US', { maximumFractionDigits: 3 }) +
-      '</span>'
-    el('macd').innerHTML =
-      'MACD (12, 26, 9)　' +
-      tag('dif') +
-      tag('dea') +
-      '<span class="' +
-      (b.macd >= 0 ? 'up' : 'down') +
-      '">' +
-      f(b.macd) +
-      '</span>'
+      (activeAverages.length ? '<br>' + activeAverages.map(tag).join('') : '')
+    if (visible.vol)
+      el('vol').innerHTML =
+        '成交量 <span class="' +
+        cls +
+        '">' +
+        b.volume.toLocaleString('en-US', { maximumFractionDigits: 3 }) +
+        '</span>'
+    if (visible.macd)
+      el('macd').innerHTML =
+        'MACD (12, 26, 9)　' +
+        tag('dif') +
+        tag('dea') +
+        '<span class="' +
+        (b.macd >= 0 ? 'up' : 'down') +
+        '">' +
+        f(b.macd) +
+        '</span>'
   }
   chart.subscribeCrosshairMove((e) => {
     const b = rows.get(e.time)
@@ -163,7 +197,7 @@ export function graph() {
   function position() {
     el('vol').style.top = panes[0].getHeight() + 6 + 'px'
     el('macd').style.top =
-      panes[0].getHeight() + panes[1].getHeight() + 7 + 'px'
+      panes[0].getHeight() + (visible.vol ? panes[1].getHeight() : 0) + 7 + 'px'
     paint()
   }
   const observer = new ResizeObserver(position)
@@ -175,6 +209,12 @@ export function graph() {
     chart.priceScale('right').applyOptions({ autoScale: true })
     ts.applyOptions({ barSpacing: 9, rightOffset: 6 })
     ts.scrollToPosition(6, false)
+  }
+  function pointFor(k, b) {
+    const point = { time: b.time, value: b[k] }
+    if (k === 'volume') point.color = (b.close >= b.open ? up : down) + '9c'
+    if (k === 'macd') point.color = (b.macd >= 0 ? up : down) + 'c0'
+    return point
   }
   function apply(data, full) {
     const put = (s, convert) =>
@@ -192,12 +232,7 @@ export function graph() {
     put(candle, (b) => b)
     put(line, (b) => ({ time: b.time, value: b.close }))
     for (const [k, s] of Object.entries(series))
-      put(s, (b) => {
-        const point = { time: b.time, value: b[k] }
-        if (k === 'volume') point.color = (b.close >= b.open ? up : down) + '9c'
-        if (k === 'macd') point.color = (b.macd >= 0 ? up : down) + 'c0'
-        return point
-      })
+      if (enabled(k)) put(s, (b) => pointFor(k, b))
     if (full) {
       reset()
       requestAnimationFrame(position)
@@ -390,6 +425,7 @@ export function graph() {
         ])
     }
   }
+  setVisibility(visible)
   return {
     levels,
     yForPrice: (price) => (mode ? line : candle).priceToCoordinate(+price),
@@ -425,23 +461,7 @@ export function graph() {
       line.applyOptions({ visible: mode })
       return mode
     },
-    toggle(k, value) {
-      visible[k] = value
-      for (const key of ['ma7', 'ma25', 'ma99'])
-        series[key].applyOptions({ visible: visible.ma })
-      panes[1].setVisible(visible.vol)
-      panes[2].setVisible(visible.macd)
-      el('vol').hidden = !visible.vol
-      el('macd').hidden = !visible.macd
-      chart.applyOptions({
-        grid: {
-          vertLines: { visible: visible.grid },
-          horzLines: { visible: visible.grid },
-        },
-      })
-      requestAnimationFrame(position)
-      text(head)
-    },
+    setVisibility,
     save() {
       const a = document.createElement('a')
       a.href = chart.takeScreenshot().toDataURL()

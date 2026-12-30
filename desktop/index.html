@@ -37,6 +37,7 @@
         <nav>
           <div id="frames"></div>
           <i></i><button id="kind">切换折线</button
+          ><button id="ind">技术指标</button
           ><button id="reset">重置视图</button>
           <div class="grow"></div>
           <span id="funding"></span>
@@ -175,6 +176,14 @@
       <div class="grow"></div>
       TradingView Lightweight Charts™ © 2026 TradingView, Inc.
     </footer>
+    <dialog id="indDialog" aria-labelledby="indTitle">
+      <div class="heading">
+        <b id="indTitle">技术指标</b>
+        <div class="grow"></div>
+        <button id="indClose" aria-label="关闭">✕</button>
+      </div>
+      <div id="indBody"></div>
+    </dialog>
     <dialog id="guardDialog">
       <div class="heading">
         <b id="guardTitle"></b>

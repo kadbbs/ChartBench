@@ -392,7 +392,8 @@ dialog::backdrop {
 dialog b {
   color: white;
 }
-#body {
+#body,
+#indBody {
   padding: 15px;
   max-height: 70vh;
   overflow: auto;
@@ -760,4 +761,18 @@ input[type='search'] {
     gap: 5px 13px;
     padding: 5px 9px;
   }
+}
+.toggleIndicators {
+  color: #90baff;
+  background: #202e42;
+  width: 100%;
+  margin-bottom: 6px;
+}
+.toggleIndicators ~ label {
+  cursor: pointer;
+}
+.toggleIndicators ~ label input {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
 }
