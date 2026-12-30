@@ -12,15 +12,13 @@ try {
   const pages = [main]
   const metrics = () =>
     app.evaluate(({ app }) =>
-      app
-        .getAppMetrics()
-        .reduce(
-          (s, p) => ({
-            rssMiB: s.rssMiB + p.memory.workingSetSize / 1024,
-            cpu: s.cpu + p.cpu.percentCPUUsage,
-          }),
-          { rssMiB: 0, cpu: 0 },
-        ),
+      app.getAppMetrics().reduce(
+        (s, p) => ({
+          rssMiB: s.rssMiB + p.memory.workingSetSize / 1024,
+          cpu: s.cpu + p.cpu.percentCPUUsage,
+        }),
+        { rssMiB: 0, cpu: 0 },
+      ),
     )
   const errors = []
   for (let i = 0; i < 4; i++) {
@@ -34,10 +32,33 @@ try {
       console.error(e)
       errors.push(e.message)
     })
+    await page.waitForSelector('body:not([inert]) #symbol option', {
+      state: 'attached',
+    })
     await page.selectOption('#layout', 'quad')
     await page.waitForFunction(
       () => document.querySelectorAll('.pane-legend b').length === 4,
     )
+    if (process.env.ALL_STUDIES === '1') {
+      for (const pane of await page.locator('.pane-plot').all()) {
+        await pane.click({ position: { x: 80, y: 48 } })
+        await page.click('#ind')
+        await page.click('.toggleIndicators')
+        await page.click('.toggleIndicators')
+        await page.click('#indClose')
+      }
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('.pane-plot')].every(
+          (p) =>
+            /EMA \(20\) [0-9]/.test(
+              p.querySelector('.pane-legend').textContent,
+            ) &&
+            /ATR \(14\)\s+[0-9]/.test(
+              p.querySelector('.study-atr')?.textContent,
+            ),
+        ),
+      )
+    }
     if (i % 2 === 0) continue
     await metrics()
     const results = await Promise.all(

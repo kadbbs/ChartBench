@@ -71,7 +71,8 @@ const names = {
   '4H': '4小时',
   '1Dutc': '日线',
 }
-const chart = graph()
+let configure
+const chart = graph({ onStudies: () => configure?.() })
 const dialog = document.querySelector('dialog')
 function modal(title) {
   $('title').textContent = title
@@ -442,7 +443,12 @@ async function run() {
         '&frame=' +
         f,
     ))
+    configure = () => {
+      if (ws.readyState === 1)
+        ws.send(JSON.stringify({ studies: chart.params() }))
+    }
     ws.onopen = () => {
+      if (chart.profile()) configure()
       if (tab === 'trades') ws.send(tab)
     }
     let queued = false,
@@ -467,6 +473,7 @@ async function run() {
     ws.onmessage = (e) => {
       if (socket !== ws) return
       const d = JSON.parse(e.data)
+      if ((d.bars || d.patch) && (d.profile || '') !== chart.profile()) return
       if (d.online !== undefined && d.online !== ws.live) {
         ws.live = d.online
         status(d.online)

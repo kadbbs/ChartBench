@@ -776,3 +776,78 @@ input[type='search'] {
   height: 16px;
   cursor: pointer;
 }
+dialog:has(.studyPanel) {
+  width: min(550px, 96vw);
+}
+.studyBar,
+.studyRow,
+.studyRow > div,
+.studyRow label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.studyPanel small {
+  display: block;
+  color: #98aac4;
+  margin: 7px 0;
+}
+.studyPanel input:not([type='checkbox']),
+.studyPanel select {
+  font-size: 12px;
+  background: #121925;
+  color: #d5dfec;
+  border: 1px solid #334156;
+  border-radius: 5px;
+  height: 28px;
+  padding: 3px;
+}
+.studyBar {
+  flex-wrap: wrap;
+}
+.studyBar input,
+.studyBar select {
+  min-width: 70px;
+  width: 100px;
+  flex: 1;
+}
+.studyRow {
+  display: grid;
+  grid-template-columns: 90px 1fr 120px 62px;
+  border-bottom: 1px solid #263142;
+}
+.studyRow label {
+  cursor: pointer;
+  justify-content: flex-start;
+}
+.studyRow input[type='number'] {
+  width: 51px;
+}
+.studyRow input[type='color'] {
+  width: 24px;
+  cursor: pointer;
+}
+.studyRow input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: 3px;
+}
+.studyRow input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+@media (max-width: 550px) {
+  .studyRow {
+    grid-template-columns: 78px 1fr 58px;
+    padding: 3px 0;
+  }
+  .studyRow > div:nth-child(3) {
+    grid-row: 2;
+    grid-column: 2;
+  }
+  .studyRow > select {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .studyRow label {
+    height: 30px;
+  }
+}

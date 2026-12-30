@@ -1,3 +1,17 @@
+import { profile } from './market/studies.js'
+import { Series } from './market/indicators.js'
+function compute(series, { time, open, high, low, close, volume }) {
+  return series.update({ time, open, high, low, close, volume })
+}
+function seed(key, bars) {
+  const series = new Series(JSON.parse(key))
+  const snapshot = bars.map((b) => compute(series, b))
+  return {
+    series,
+    snapshot: JSON.stringify({ bars: snapshot, profile: key }),
+    clients: new Set(),
+  }
+}
 // JSON encoding and transport backpressure belong at the WebSocket boundary.
 export class Gateway {
   clients = new Set()
@@ -24,7 +38,13 @@ export class Gateway {
       if (!route) return
       route.patch.clear()
       route.snapshot = JSON.stringify({ bars })
-      this.send(route, route.snapshot)
+      this.send(route.defaults, route.snapshot)
+      for (const [key, group] of route.groups) {
+        const next = seed(key, bars)
+        group.series = next.series
+        group.snapshot = next.snapshot
+        this.send(group.clients, group.snapshot)
+      }
     })
     engine.on('notice', (id, f, notice) =>
       this.send(this.routes.get(id + ':' + f), { notice }),
@@ -49,8 +69,17 @@ export class Gateway {
     queueMicrotask(() => {
       this.queued = false
       for (const route of this.dirty) {
-        if (route.patch.size)
-          this.send(route, { patch: [...route.patch.values()] })
+        if (route.patch.size) {
+          const bars = [...route.patch.values()]
+          this.send(route.defaults, { patch: bars })
+          for (const [key, group] of route.groups) {
+            const patch = bars
+              .map((b) => compute(group.series, b))
+              .filter(Boolean)
+            group.snapshot = null
+            if (patch.length) this.send(group.clients, { patch, profile: key })
+          }
+        }
         route.patch.clear()
       }
       this.dirty.clear()
@@ -73,6 +102,8 @@ export class Gateway {
     if (!route) {
       route = new Set()
       route.patch = new Map()
+      route.groups = new Map()
+      route.defaults = new Set()
       this.routes.set(key, route)
     }
     route.add(ws)
@@ -81,7 +112,7 @@ export class Gateway {
       if (!route.size) this.routes.delete(key)
     }
   }
-  join(ws, id, frame, { barsOnly = false, details = true } = {}) {
+  join(ws, id, frame, { barsOnly = false, details = true, studies } = {}) {
     const e = this.engine,
       m = e.instruments.get(id)
     if (!m?.frames.includes(frame)) return ws.close(1008)
@@ -100,11 +131,44 @@ export class Gateway {
           notice: e.notice(m.feed),
         }),
       )
-    if (!route.snapshot) {
-      const bars = e.snapshot(id, frame)
-      if (bars.length) route.snapshot = JSON.stringify({ bars })
+    let currentProfile
+    function leaveStudies() {
+      route.defaults.delete(ws)
+      const old = route.groups.get(currentProfile)
+      if (old) {
+        old.clients.delete(ws)
+        if (!old.clients.size) route.groups.delete(currentProfile)
+      }
     }
-    if (route.snapshot) ws.send(route.snapshot)
+    function configure(params) {
+      const key = profile(params)
+      if (key === currentProfile) return
+      leaveStudies()
+      currentProfile = key
+      if (key) {
+        let group = route.groups.get(key)
+        if (!group) {
+          group = seed(key, e.snapshot(id, frame))
+          route.groups.set(key, group)
+        }
+        group.clients.add(ws)
+        if (group.series.rows.length) {
+          group.snapshot ??= JSON.stringify({
+            bars: group.series.rows.map((r) => r.out),
+            profile: key,
+          })
+          ws.send(group.snapshot)
+        }
+        return
+      }
+      route.defaults.add(ws)
+      if (!route.snapshot) {
+        const bars = e.snapshot(id, frame)
+        if (bars.length) route.snapshot = JSON.stringify({ bars })
+      }
+      if (route.snapshot) ws.send(route.snapshot)
+    }
+    configure(studies)
     const channels = m.channels
     let current, leave
     const select = (kind) => {
@@ -120,12 +184,18 @@ export class Gateway {
       ws.send(JSON.stringify(e.detail(id, kind)))
     }
     if (!barsOnly && details) select(channels[0])
-    ws.on('message', (buf) =>
-      select(buf.toString() === 'trades' ? 'trade' : buf.toString()),
-    )
+    ws.on('message', (buf) => {
+      const text = buf.toString()
+      if (text.startsWith('{')) {
+        try {
+          configure(JSON.parse(text).studies)
+        } catch {}
+      } else select(text === 'trades' ? 'trade' : text)
+    })
     ws.on('close', () => {
       this.clients.delete(ws)
       detachStatus?.()
+      leaveStudies()
       detachBars()
       release()
       leave?.()

@@ -1,3 +1,4 @@
+import { reviewPanel } from './review-ui.js'
 import { shortcuts } from './shortcuts.js'
 import { indicatorPanel } from '../web/indicators.js'
 import { guardPanel } from './guard-ui.js'
@@ -42,6 +43,14 @@ let visible = true,
   current = [],
   chasing,
   generation = 0
+const journal = observer
+  ? null
+  : reviewPanel(
+      chart,
+      invoke,
+      () => ({ asset, mode }),
+      (...args) => message(...args),
+    )
 const panel = guardPanel(
   chart,
   invoke,
@@ -100,6 +109,7 @@ function redrawLevels() {
 }
 $('lines').onclick = () => {
   visible = !visible
+  journal?.visibility(visible)
   $('lines').textContent = visible ? '隐藏交易线' : '显示交易线'
   redrawLevels()
 }
@@ -480,6 +490,7 @@ function lineAction(type, item, price) {
   })
 }
 function setState() {
+  $('reviewOpen').disabled = busy
   $('lock').disabled = busy
   $('environment').textContent = observer
     ? '只读观察窗口'
@@ -1070,6 +1081,7 @@ $('keys').onclick = () => {
       $('audit').hidden = true
       manual = null
       mode = null
+      journal.clear()
       $('clientOid').value = ''
       renderOrders([])
       updateTicket()
@@ -1282,5 +1294,6 @@ async function start() {
   choose()
   if (!observer && localStorage.getItem('trade.locked') === 'true')
     await lockTrading(true)
+  document.body.inert = false
 }
 start()

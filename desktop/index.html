@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="desktop.css" />
   </head>
-  <body>
+  <body inert>
     <header>
       <strong
         ><svg width="33" viewBox="0 0 36 32">
@@ -29,6 +29,7 @@
       <div class="stat">24h 最高<b id="high">—</b></div>
       <div class="stat">24h 最低<b id="low">—</b></div>
       <div class="grow"></div>
+      <button id="reviewOpen">交易复盘</button>
       <button id="lock" title="锁定手动交易，已有委托和保护任务继续运行">
         交易锁</button
       ><button id="deskOpen" title="工作空间与联动设置">工作空间</button>
@@ -221,6 +222,50 @@
         <small id="markNote"></small>
         <small id="markEstimate"></small>
         <button id="markSend" disabled></button>
+      </div>
+    </dialog>
+    <dialog id="reviewDialog" aria-label="交易复盘">
+      <div class="heading">
+        <b id="reviewTitle">交易复盘</b>
+        <div class="grow"></div>
+        <select id="reviewMode" aria-label="统计口径">
+          <option value="fills">逐笔成交</option>
+          <option value="positions">已平仓位 · 净盈亏</option>
+        </select>
+        <label><input type="checkbox" id="fillMarks" checked />图上标记</label>
+        <select id="reviewMonth" aria-label="月份"></select>
+        <button id="reviewLoad">刷新</button>
+        <button id="reviewClose" aria-label="关闭">✕</button>
+      </div>
+      <div id="reviewStatus"></div>
+      <div id="reviewContent" hidden>
+        <div id="reviewStats"></div>
+        <div class="reviewCharts">
+          <div>
+            <div class="reviewHeading">
+              交易日历 · UTC+8<button id="allDays">整月</button>
+            </div>
+            <div id="calendar"></div>
+          </div>
+          <div>
+            <div class="reviewHeading">
+              资金曲线 · USDT<select id="curveType">
+                <option value="balance">账户流水余额</option>
+                <option value="curve">本品种累计盈亏</option>
+              </select>
+            </div>
+            <div id="curvePlot"></div>
+            <small id="curveLabel"></small>
+          </div>
+        </div>
+        <div class="reviewHeading">
+          <b id="fillTitle"></b>
+          <div class="grow"></div>
+          <button id="prevFills">上一页</button><span id="fillPage"></span
+          ><button id="nextFills">下一页</button>
+        </div>
+        <div class="fillRow" id="reviewColumns"></div>
+        <div id="fillList"></div>
       </div>
     </dialog>
     <dialog id="indDialog" aria-labelledby="indTitle">

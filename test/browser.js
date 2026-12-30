@@ -96,13 +96,34 @@ try {
   await page.click('#close')
   await page.waitForSelector('#macd')
   assert.match(await page.innerText('#legend'), /MA7/)
+  await page.waitForFunction(
+    () =>
+      Number.isFinite(last.ema) &&
+      Number.isFinite(last.rsi) &&
+      Number.isFinite(last.atr) &&
+      Number.isFinite(last.upper) &&
+      Number.isFinite(last.j) &&
+      Number.isFinite(last.vwap),
+  )
+  await page.click('#ind')
+  await page.fill('input[name=ema-0]', '37')
+  await page.press('input[name=ema-0]', 'Tab')
+  await page.fill('.studyBar input', '复盘模板')
+  await page.click('.studyBar button:text("保存")')
+  await page.click('.studyBar button:text("默认")')
+  await page.selectOption('.studyBar select', '复盘模板')
+  await page.waitForFunction(() =>
+    document.querySelector('#legend').textContent.includes('EMA (37)'),
+  )
+  await page.click('#close')
   await page.getByText('5分', { exact: true }).click()
   await page.waitForFunction(() =>
     document.querySelector('#legend').textContent.includes('5分'),
   )
   await page.click('[title="趋势线"]')
-  await page.mouse.click(210, 300)
-  await page.mouse.click(480, 420)
+  const mainPane = await page.locator('#draw').boundingBox()
+  await page.mouse.click(mainPane.x + 130, mainPane.y + mainPane.height * 0.42)
+  await page.mouse.click(mainPane.x + 360, mainPane.y + mainPane.height * 0.75)
   await page.waitForSelector('#draw line')
   await page.click('[title="撤销"]')
   await page.waitForSelector('#draw line', { state: 'detached' })

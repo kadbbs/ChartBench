@@ -35,6 +35,8 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
   const grid = $('grid')
   const template = $('plot').cloneNode(true)
   const panes = []
+  let historyId,
+    history = []
   const saved = read(key)
   let layout = Object.hasOwn(counts, saved?.layout) ? saved.layout : 'one'
   let selected =
@@ -333,6 +335,10 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       })
     pane.chart = graph({
       elements,
+      onStudies: () => {
+        pane.queue = null
+        sync()
+      },
       geometry: pane.controls?.position,
       visibilityKey: !slot && !i ? undefined : key + '.ind.' + i,
       onCursor: (time) => cursor(pane, time),
@@ -409,6 +415,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       const f = frames[i]
       const item = instrument(ids[i])
       if (p.id === item.id && p.frame === f) continue
+      p.pendingLocation = null
       p.queue = null
       p.frame = f
       p.id = item.id
@@ -416,6 +423,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       p.plot.dataset.symbol = item.id
       p.plot.dataset.frame = f
       p.chart.change(item.symbol, label(f), item.precision, durations[f])
+      if (p.id === historyId) p.chart.setFills(history)
       loadShapes(p, i)
     }
     pending.clear()
@@ -423,7 +431,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     showLevels()
     subscribe(
       [active(), ...views().filter((p) => p !== active())].map(
-        ({ id, frame }) => ({ id, frame }),
+        ({ id, frame, chart }) => ({ id, frame, studies: chart.params() }),
       ),
     )
   }
@@ -459,15 +467,19 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     const { bars, full } = p.queue
     p.queue = null
     p.chart.apply([...bars.values()], full)
+    if (full && p.pendingLocation) {
+      p.chart.locate(p.pendingLocation)
+      p.pendingLocation = null
+    }
   }
   document.addEventListener('visibilitychange', () =>
     views().forEach(paintPending),
   )
   function flush() {
     scheduled = false
-    for (const { id, frame, full, bars } of pending.values()) {
+    for (const { id, frame, full, bars, profile } of pending.values()) {
       for (const p of views())
-        if (p.frame === frame && p.id === id) {
+        if (p.frame === frame && p.id === id && p.chart.profile() === profile) {
           if (full || !p.queue) p.queue = { bars: new Map(), full }
           for (const [time, b] of bars) p.queue.bars.set(time, b)
           paintPending(p)
@@ -486,7 +498,8 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       sync()
     },
     receive(id, frame, d) {
-      const route = id + ':' + frame
+      const profile = d.profile || ''
+      const route = id + ':' + frame + profile
       if (d.error)
         for (const p of views())
           if (p.frame === frame && p.id === id) {
@@ -495,7 +508,13 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
           }
       if (!d.bars && !d.patch) return
       if (d.bars || !pending.has(route))
-        pending.set(route, { id, frame, full: !!d.bars, bars: new Map() })
+        pending.set(route, {
+          id,
+          frame,
+          profile,
+          full: !!d.bars,
+          bars: new Map(),
+        })
       const queue = pending.get(route)
       for (const row of d.bars || d.patch) queue.bars.set(row.time, row)
       if (!scheduled) {
@@ -504,6 +523,19 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       }
     },
     remember,
+    locateDaily(ms) {
+      if (locked()) return false
+      frames[selected] = '1Dutc'
+      sync()
+      active().pendingLocation = ms
+      return true
+    },
+    fills(id, items) {
+      if (!items.length) for (const p of panes) p.pendingLocation = null
+      historyId = id
+      history = items
+      for (const p of panes) p.chart.setFills(p.id === id ? items : [])
+    },
     levels(next) {
       levels = next
       showLevels()

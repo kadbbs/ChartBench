@@ -1,3 +1,5 @@
+import { profile } from '../market/studies.js'
+import { review } from './review.js'
 import { windowLayout } from './windows.js'
 import { CredentialStore } from './credentials.js'
 import { watchBest } from './streams.js'
@@ -119,8 +121,8 @@ ipcMain.handle('market', (e, routes, revision) => {
   streams.activeId = routes[0].id
   streamsByWindow.set(e.sender, streams)
   const unique = new Set()
-  for (const { id, frame } of routes) {
-    const key = id + ':' + frame
+  for (const { id, frame, studies } of routes) {
+    const key = id + ':' + frame + profile(studies)
     if (unique.has(key)) continue
     unique.add(key)
     const stream = Object.assign(new EventEmitter(), {
@@ -136,6 +138,7 @@ ipcMain.handle('market', (e, routes, revision) => {
     })
     streams.push(stream)
     gateways.get(id).join(stream, id, frame, {
+      studies,
       barsOnly: streams.length > 1,
       details: !monitors.has(e.sender),
     })
@@ -255,6 +258,26 @@ ipcMain.handle('trade', async (e, action, data) => {
           sl: plan.preset.stopLoss,
           targets: plan.levels.map((x) => x.price),
         },
+      }
+    }
+    if (action === 'review') {
+      const a = trading.account,
+        market = markets.get(data.id)
+      if (!a || a.mode !== data.mode || !market)
+        throw Error('请连接对应交易账户')
+      if (a.reviewing) throw Error('成交记录正在加载')
+      a.reviewing = true
+      try {
+        return {
+          value: await review(
+            a,
+            market,
+            data.month,
+            () => trading.account === a,
+          ),
+        }
+      } finally {
+        a.reviewing = false
       }
     }
     if (action === 'snapshot') {

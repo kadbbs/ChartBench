@@ -1,6 +1,8 @@
+import { studies, profile } from '../market/studies.js'
 import { loadVisibility } from './indicators.js'
 import {
   createChart,
+  createSeriesMarkers,
   CandlestickSeries,
   LineSeries,
   HistogramSeries,
@@ -22,13 +24,6 @@ import {
 const up = '#21c4a0',
   down = '#fa526b',
   grid = '#1f2632'
-const colors = {
-  ma7: '#f4bb54',
-  ma25: '#aa8aff',
-  ma99: '#549cff',
-  dif: '#ffae4b',
-  dea: '#599aff',
-}
 const clock = (t) =>
   new Date((t + 28800) * 1000).toISOString().slice(0, 16).replace('T', ' ')
 export function graph({
@@ -37,6 +32,7 @@ export function graph({
   onCursor,
   onShapes,
   geometry,
+  onStudies,
 } = {}) {
   const el = (id) => (elements ? elements[id] : document.getElementById(id))
   const chart = createChart(el('chart'), {
@@ -85,28 +81,12 @@ export function graph({
     color: '#6194ff',
     lineWidth: 2,
   })
-  const series = {}
-  const averages = ['ma7', 'ma25', 'ma99']
-  for (const key of averages)
-    series[key] = chart.addSeries(LineSeries, {
-      ...plain,
-      color: colors[key],
-      lineWidth: 1,
-    })
-  series.volume = chart.addSeries(
-    HistogramSeries,
-    { ...plain, priceFormat: { type: 'volume' } },
-    1,
-  )
-  series.macd = chart.addSeries(HistogramSeries, plain, 2)
-  for (const key of ['dif', 'dea'])
-    series[key] = chart.addSeries(
-      LineSeries,
-      { ...plain, color: colors[key], lineWidth: 1 },
-      2,
-    )
-  const panes = chart.panes()
-  panes.forEach((p, i) => p.setStretchFactor([64, 16, 20][i]))
+  const series = {},
+    colors = {},
+    group = {},
+    labels = {}
+  const sub = ['vol', 'macd', 'rsi', 'kdj', 'atr']
+  const visible = loadVisibility(visibilityKey)
   let symbol,
     frame,
     precision,
@@ -114,27 +94,99 @@ export function graph({
     hover,
     rows = new Map(),
     mode = false
-  const visible = loadVisibility(visibilityKey)
-  const group = { volume: 'vol', dif: 'macd', dea: 'macd' }
-  const enabled = (k) => visible[group[k] ?? k]
-  let activeAverages
-  function setVisibility(changes) {
-    Object.assign(visible, changes)
-    activeAverages = averages.filter(enabled)
-    for (const [key, item] of Object.entries(series)) {
-      if (!((group[key] ?? key) in changes)) continue
-      if (averages.includes(key)) item.applyOptions({ visible: enabled(key) })
-      if (rows.size)
-        item.setData(
-          enabled(key)
-            ? Array.from(rows.values(), (b) => pointFor(key, b))
-            : [],
-        )
+  const enabled = (k) => visible[group[k]]
+  const params = () =>
+    Object.fromEntries(
+      Object.keys(studies)
+        .filter((k) => visible[k])
+        .map((k) => [k, visible.config[k].params]),
+    )
+  let signature, activeAverages
+  const panes = chart.panes(),
+    extra = new Map()
+  panes[0].setStretchFactor(64)
+  function ensure(k) {
+    const [, , lines] = studies[k]
+    if (series[lines[0]]) return
+    const index = sub.includes(k) ? panes.length : 0
+    for (const key of lines) {
+      group[key] = k
+      const hist = key === 'volume' || key === 'macd'
+      series[key] = chart.addSeries(
+        hist ? HistogramSeries : LineSeries,
+        {
+          ...plain,
+          ...(key === 'volume' ? { priceFormat: { type: 'volume' } } : {}),
+          ...(!hist ? { lineWidth: 1 } : {}),
+        },
+        index,
+      )
+      if (precision !== undefined) format(series[key], key)
     }
-    panes[1].setVisible(visible.vol)
-    panes[2].setVisible(visible.macd)
-    el('vol').hidden = !visible.vol
-    el('macd').hidden = !visible.macd
+    if (index) {
+      const pane = chart.panes()[index]
+      panes.push(pane)
+      pane.setStretchFactor(k === 'vol' ? 16 : 20)
+      const label = ['vol', 'macd'].includes(k)
+        ? el(k)
+        : document.createElement('div')
+      if (!label.parentElement) {
+        label.className = 'pane-vol study-' + k
+        el('plot').append(label)
+      }
+      extra.set(k, { pane, label })
+      if (pane.getHTMLElement()) observer.observe(pane.getHTMLElement())
+    }
+  }
+  function format(item, key) {
+    if (key === 'volume') return
+    const p = ['rsi', 'kdj'].includes(group[key]) ? 2 : precision
+    item.applyOptions({
+      priceFormat: { type: 'price', precision: p, minMove: 10 ** -p },
+    })
+  }
+  function setVisibility(changes) {
+    const previous = { ...visible }
+    const next = loadVisibility(null, { ...visible, ...changes })
+    Object.assign(visible, next)
+    signature = profile(params())
+    for (const [k, [name, , lines]] of Object.entries(studies)) {
+      if (visible[k] || ['vol', 'macd'].includes(k)) ensure(k)
+      const opt = visible.config[k]
+      labels[k] =
+        name + (opt.params.length ? ' (' + opt.params.join(', ') + ')' : '')
+      lines.forEach((key, i) => {
+        colors[key] = opt.colors[i]
+        if (!series[key] || (!(k in changes) && !changes.config)) return
+        const restyle =
+          changes === visible ||
+          JSON.stringify(opt) !== JSON.stringify(previous.config[k])
+        if (changes !== visible && !restyle && previous[k] === visible[k])
+          return
+        series[key].applyOptions({
+          visible: visible[k],
+          color: colors[key],
+          lineWidth: opt.width,
+        })
+        if (
+          rows.size &&
+          (previous[k] !== visible[k] || key === 'volume' || key === 'macd')
+        )
+          series[key].setData(
+            visible[k]
+              ? Array.from(rows.values(), (b) => pointFor(key, b))
+              : [],
+          )
+      })
+      const item = extra.get(k)
+      if (item) {
+        item.pane.setVisible(visible[k])
+        item.label.hidden = !visible[k]
+      }
+    }
+    activeAverages = Object.keys(series).filter(
+      (k) => enabled(k) && !sub.includes(group[k]),
+    )
     if ('grid' in changes)
       chart.applyOptions({
         grid: {
@@ -153,9 +205,16 @@ export function graph({
       '<span style="color:' +
       colors[k] +
       '">' +
-      k.toUpperCase() +
+      (group[k]?.startsWith('ma') && group[k] !== 'macd'
+        ? 'MA' + visible.config[group[k]].params[0]
+        : k === 'ema' || k === 'vwap'
+          ? labels[k]
+          : ({ upper: 'BOLL 上', mid: '中', lower: '下' }[k] ??
+            k.toUpperCase())) +
       ' ' +
-      f(b[k]) +
+      (['kdj', 'rsi'].includes(group[k])
+        ? (b[k]?.toFixed(2) ?? '—')
+        : f(b[k])) +
       '</span>'
     if (elements && el('legend').dataset.time !== String(b.time))
       el('legend').dataset.time = b.time
@@ -187,7 +246,8 @@ export function graph({
         '</span>'
     if (visible.macd)
       el('macd').innerHTML =
-        'MACD (12, 26, 9)　' +
+        labels.macd +
+        '　' +
         tag('dif') +
         tag('dea') +
         '<span class="' +
@@ -195,6 +255,18 @@ export function graph({
         '">' +
         f(b.macd) +
         '</span>'
+    for (const [key, { label }] of extra)
+      if (visible[key] && !['vol', 'macd'].includes(key))
+        label.innerHTML =
+          labels[key] +
+          '　' +
+          (key === 'kdj'
+            ? studies[key][2].map(tag).join(' ')
+            : '<span style="color:' +
+              colors[key] +
+              '">' +
+              (key === 'rsi' ? (b[key]?.toFixed(2) ?? '—') : f(b[key])) +
+              '</span>')
   }
   let syncing = false
   function followCursor(time) {
@@ -220,9 +292,12 @@ export function graph({
   })
   function position() {
     el('draw').style.height = panes[0].getHeight() + 'px'
-    el('vol').style.top = panes[0].getHeight() + 6 + 'px'
-    el('macd').style.top =
-      panes[0].getHeight() + (visible.vol ? panes[1].getHeight() : 0) + 7 + 'px'
+    let y = panes[0].getHeight()
+    for (const [k, { pane, label }] of extra) {
+      if (!visible[k]) continue
+      label.style.top = y + 6 + 'px'
+      y += pane.getHeight() + 1
+    }
     paint()
   }
   const observer = new ResizeObserver(position)
@@ -237,30 +312,85 @@ export function graph({
   }
   function pointFor(k, b) {
     const point = { time: b.time, value: b[k] }
-    if (k === 'volume') point.color = (b.close >= b.open ? up : down) + '9c'
-    if (k === 'macd') point.color = (b.macd >= 0 ? up : down) + 'c0'
+    if (k === 'volume')
+      point.color = visible.config.vol.colors[b.close >= b.open ? 0 : 1] + '9c'
+    if (k === 'macd')
+      point.color = visible.config.macd.colors[b.macd >= 0 ? 2 : 3] + 'c0'
     return point
   }
+  let fills = [],
+    markers,
+    markerSeries
+  const bucket = (ms) => Math.floor(ms / 1000 / interval) * interval
+  function paintFills() {
+    if (!fills.length && !markers) return
+    const target = mode ? line : candle
+    if (markerSeries !== target) {
+      markers?.detach()
+      markerSeries = target
+      markers = createSeriesMarkers(target, [], { autoScale: false })
+    }
+    const grouped = new Map()
+    for (const fill of fills) {
+      const time = bucket(fill.time)
+      if (!rows.has(time)) continue
+      const key = time + fill.action
+      const item = grouped.get(key)
+      if (item) {
+        item.text = fill.action + ' ×' + ++item.count
+        continue
+      }
+      grouped.set(key, {
+        time,
+        count: 1,
+        text: fill.action,
+        color: fill.buy ? up : down,
+        shape: fill.buy ? 'arrowUp' : 'arrowDown',
+        position: fill.buy ? 'belowBar' : 'aboveBar',
+        size: 1,
+      })
+    }
+    markers.setMarkers([...grouped.values()])
+    el('plot').dataset.fills = grouped.size
+  }
   function apply(data, full) {
+    const prevTime = head?.time
     const initial = !head
-    const put = (s, convert) =>
-      full
-        ? s.setData(data.map(convert))
-        : data.forEach((b) => s.update(convert(b)))
+    const primary = mode ? line : candle
+    const pricePoint = (b) => (mode ? { time: b.time, value: b.close } : b)
     if (full) {
       rows.clear()
       hover = null
+      primary.setData(data.map(pricePoint))
+      for (const [k, s] of Object.entries(series))
+        if (enabled(k)) s.setData(data.map((b) => pointFor(k, b)))
     }
+    // A volume-only change shouldn't invalidate every price study in every pane.
     for (const b of data) {
+      if (!full) {
+        const old = head?.time === b.time ? head : null
+        const priceChanged = !old || old.close !== b.close
+        if (
+          priceChanged ||
+          (!mode &&
+            (old.open !== b.open || old.low !== b.low || old.high !== b.high))
+        )
+          primary.update(pricePoint(b))
+        const flip = old && old.close >= old.open !== b.close >= b.open
+        for (const [k, s] of Object.entries(series)) {
+          if (
+            enabled(k) &&
+            (!old || b[k] !== old[k] || (k === 'volume' && flip))
+          )
+            s.update(pointFor(k, b))
+        }
+      }
       rows.set(b.time, b)
       head = b
     }
-    put(candle, (b) => b)
-    put(line, (b) => ({ time: b.time, value: b.close }))
-    for (const [k, s] of Object.entries(series))
-      if (enabled(k)) put(s, (b) => pointFor(k, b))
+    if (full || head?.time !== prevTime) paintFills()
     if (full) {
-      if (initial || !elements) reset()
+      if (initial) reset()
       requestAnimationFrame(position)
     }
     if (!hover || hover.time === head.time) text(head)
@@ -474,7 +604,26 @@ export function graph({
   }
   setVisibility(visible)
   return {
+    setFills(list) {
+      fills = list
+      paintFills()
+    },
+    containsTime(ms) {
+      return rows.has(bucket(ms))
+    },
+    locate(ms) {
+      const time = bucket(ms)
+      if (!rows.has(time)) return false
+      const index = ts.timeToIndex(time)
+      if (index == null) return false
+      ts.setVisibleLogicalRange({ from: index - 45, to: index + 15 })
+      followCursor(time)
+      return true
+    },
     levels,
+    params,
+    profile: () => signature,
+    onStudies,
     visibilityKey,
     followCursor,
     get isLine() {
@@ -502,24 +651,35 @@ export function graph({
       frame = t
       precision = p
       shapes = []
+      fills = []
+      paintFills()
       select(0)
       head = hover = null
       rows.clear()
       for (const item of [candle, line, ...Object.values(series)]) {
         item.setData([])
-        if (item !== series.volume)
-          item.applyOptions({
-            priceFormat: { type: 'price', precision: p, minMove: 10 ** -p },
-          })
+        format(
+          item,
+          Object.keys(series).find((k) => series[k] === item),
+        )
       }
       for (const id of ['legend', 'vol', 'macd']) el(id).textContent = ''
+      for (const { label } of extra.values()) label.textContent = ''
       el('loading').hidden = false
       el('loading').textContent = '正在获取行情…'
     },
     switchKind() {
       mode = !mode
+      const next = mode ? line : candle
+      next.setData(
+        Array.from(rows.values(), (b) =>
+          mode ? { time: b.time, value: b.close } : b,
+        ),
+      )
+      ;(mode ? candle : line).setData([])
       candle.applyOptions({ visible: !mode })
       line.applyOptions({ visible: mode })
+      paintFills()
       return mode
     },
     setVisibility,

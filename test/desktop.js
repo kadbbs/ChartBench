@@ -34,6 +34,7 @@ try {
   await page.screenshot({ path: '/tmp/pulse-desktop.png' })
   await checkWorkspace(app, page, errors)
   await page.click('#ind')
+  await page.screenshot({ path: '/tmp/studies8.png' })
   await page.uncheck('#indBody input[name=ma25]')
   assert.doesNotMatch(await page.innerText('#legend'), /MA25/)
   assert.match(await page.innerText('#legend'), /MA99/)
@@ -106,6 +107,41 @@ try {
     await page.fill('#' + name, 'fixture')
   await page.click('#connect')
   await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  await page.click('#reviewOpen')
+  await page.waitForSelector('#fillList .fillRow')
+  assert.match(await page.innerText('#reviewStats'), /12.34/)
+  await page.click('#calendar button:enabled')
+  await page.waitForSelector('#curvePlot canvas')
+  await page.screenshot({ path: '/tmp/review8.png' })
+  await page.selectOption('#reviewMode', 'positions')
+  assert.match(await page.innerText('#reviewStats'), /净盈亏.*?\s+12\.3/)
+  await page.selectOption('#reviewMode', 'fills')
+  await page.selectOption('#curveType', 'curve')
+  await page.click('#fillList button')
+  await page.waitForSelector('#reviewDialog', { state: 'hidden' })
+  assert.ok(Number(await page.getAttribute('#plot', 'data-fills')) > 0)
+  await page.click('#kind')
+  await page.click('#kind')
+  assert.ok(Number(await page.getAttribute('#plot', 'data-fills')) > 0)
+  await page.click('#reviewOpen')
+  await page.waitForSelector('#fillList .fillRow')
+  const currentFrame = await page.getAttribute('#plot', 'data-frame')
+  await page.selectOption('#reviewMonth', { index: 2 })
+  await page.click('#fillList button:text("日线")')
+  await page.waitForSelector('#plot[data-frame="1Dutc"]')
+  await page.waitForFunction(
+    () => Number(document.querySelector('#plot').dataset.fills) > 0,
+  )
+  await page.click('#frames button[value="' + currentFrame + '"]')
+  await page.waitForSelector('#plot .pane-legend b')
+  await page.click('#reviewOpen')
+  await page.waitForSelector('#fillList .fillRow')
+  await page.selectOption('#reviewMonth', { index: 0 })
+  await page.waitForSelector('#fillList .fillRow')
+  await page.uncheck('#fillMarks')
+  assert.equal(await page.getAttribute('#plot', 'data-fills'), '0')
+  await page.click('#reviewClose')
+  await page.click('#reset')
   await page.click('#lock')
   await page.waitForSelector('.tradeLocked')
   assert.equal(await page.isDisabled('#submit'), true)
@@ -484,6 +520,8 @@ try {
   await page.click('#connect')
   await page.waitForSelector('#settingsDialog', { state: 'hidden' })
   await page.waitForSelector('.positionClose')
+  await page.waitForSelector('#state.up')
+  await page.waitForSelector('#refresh:enabled')
   await page.click('.positionClose')
   await page.click('#fractions button:nth-child(2)')
   await page.waitForSelector('.order')
@@ -552,6 +590,59 @@ function mockBitget({ dialog }) {
       return real(url, options)
     if (options.headers.paptrading !== '1') throw Error('Expected demo')
     const out = (data) => Response.json({ code: '00000', data })
+    if (url.includes('/position/history-position')) {
+      const t = Number(new URL(url).searchParams.get('endTime'))
+      return out({
+        list: [
+          {
+            category: 'USDT-FUTURES',
+            symbol: 'BTCUSDT',
+            positionId: '1',
+            createdTime: String(t - 1000),
+            updatedTime: String(t),
+            posSide: 'long',
+            openPriceAvg: '48500',
+            closePriceAvg: '49734',
+            closeTotalPos: '0.01',
+            openFeeTotal: '-0.01',
+            closeFeeTotal: '-0.01',
+            totalFunding: '-0.02',
+            netProfit: '12.30',
+          },
+        ],
+      })
+    }
+    if (
+      url.includes('/trade/fills') ||
+      url.includes('/account/financial-records')
+    ) {
+      const t = Number(new URL(url).searchParams.get('endTime'))
+      const fills = url.includes('/trade/fills')
+      return out({
+        list: [0, 1].map((i) => ({
+          category: 'USDT-FUTURES',
+          symbol: 'BTCUSDT',
+          ...(fills
+            ? {
+                execId: String(i),
+                createdTime: String(t - 1000 * i),
+                side: i ? 'buy' : 'sell',
+                tradeSide: i ? 'open' : 'close',
+                execPrice: i ? '48500' : '49734',
+                execQty: '0.01',
+                execPnl: i ? '0' : '12.34',
+                tradeScope: 'maker',
+                feeDetail: [{ feeCoin: 'USDT', fee: '0.01' }],
+              }
+            : {
+                id: String(i),
+                coin: 'USDT',
+                ts: String(t - 1000 * i),
+                balance: i ? '1000' : '1012.34',
+              }),
+        })),
+      })
+    }
     if (url.includes('/market/instruments'))
       return out([
         {
