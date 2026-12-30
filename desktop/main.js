@@ -389,6 +389,9 @@ function makeWindow(slot) {
     minWidth: observer ? 820 : 1100,
     minHeight: observer ? 540 : 750,
     ...layouts.bounds(slot),
+    ...(process.platform === 'linux' && {
+      icon: path.join(__dirname, 'icon.png'),
+    }),
     backgroundColor: '#10141c',
     title: 'Pulse · Bitget',
     autoHideMenuBar: true,

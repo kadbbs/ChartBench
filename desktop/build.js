@@ -27,6 +27,7 @@ await Promise.all([
   ...['index.html', 'desktop.css', 'preload.cjs'].map((name) =>
     copyFile('desktop/' + name, dir + '/' + name),
   ),
+  copyFile('desktop/packaging/icon.png', dir + '/icon.png'),
   copyFile('web/style.css', dir + '/style.css'),
   writeFile(
     dir + '/package.json',
@@ -70,6 +71,16 @@ if (action === 'package') {
       electronVersion,
       electronZipDir,
       appBundleId: 'com.pulse.market',
+      icon:
+        platform === 'linux'
+          ? undefined
+          : path.resolve('desktop/packaging/icon'),
+      ...(platform === 'win32' && {
+        win32metadata: {
+          CompanyName: 'Pulse',
+          FileDescription: 'Pulse Desktop',
+        },
+      }),
       asar: true,
       overwrite: true,
       prune: false,

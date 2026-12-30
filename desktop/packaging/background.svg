@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="340" viewBox="0 0 560 340">
+  <defs>
+    <linearGradient id="sky" x2="0.35" y2="1">
+      <stop stop-color="#e1edff"/><stop offset=".65" stop-color="#f6faff"/><stop offset="1" stop-color="#e0edff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H560V340H0Z"/>
+  <text x="280" y="60" fill="#1f385d" font-family="sans-serif" font-weight="bold" font-size="25" text-anchor="middle">Pulse</text>
+  <path fill="none" stroke="#477fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M247 156h66m-14-14 14 14-14 14"/>
+  <path fill="none" stroke="#bdd4fb" stroke-width="2" d="M0 306l56-19 20 8 35-22 48 18 65-23 36 9 36-17 56 33 38-21 36 13 48-31 36 14 50-35"/>
+</svg>

@@ -6,7 +6,16 @@ Windows、macOS 和 Linux 共用一套 Electron 客户端。行情引擎和 Bitg
 
 ## 开始使用
 
-解压整个发布目录。Windows 打开 Pulse.exe，macOS 打开 Pulse.app，Linux 运行目录下的 Pulse。当前压缩包是开发测试版本，未经发布签名或公证。系统阻止运行时可在对应平台从源码构建，并按组织的安全策略签名和分发。
+从 [GitHub Releases](https://github.com/kadbbs/ChartBench/releases) 下载对应版本。升级前先处理追单和本地保护任务，退出旧客户端。请保留系统密钥环和应用数据，升级时不要同时运行多个版本。
+
+| 系统 | 安装方式 |
+| --- | --- |
+| Windows x64 | 运行 `win-x64.exe` 为当前用户安装，可选桌面快捷方式。也可解压 `win-x64.zip` 并打开 Pulse.exe。 |
+| macOS M 系列 / Intel | 分别下载 `mac-arm64.dmg` 或 `mac-x64.dmg`，打开后将 Pulse 拖入 Applications。 |
+| Debian / Ubuntu x64 | 在下载目录运行 `sudo apt install ./Pulse-0.8.2-linux-x64.deb`，按实际版本替换文件名。从应用菜单或 `pulse-desktop` 启动，卸载用 `sudo apt remove pulse-desktop`。 |
+| 其他 Linux x64 | 给 AppImage 添加执行权限后启动。如系统没有 FUSE，可使用 `./Pulse-0.8.2-linux-x64.AppImage --appimage-extract-and-run`。系统需要允许 Electron 使用沙箱。 |
+
+下载后请对照同版 `SHA256SUMS.txt` 校验。Windows 用 `Get-FileHash 文件名 -Algorithm SHA256`，macOS 用 `shasum -a 256 文件名`，Linux 用 `sha256sum 文件名`。当前版本未经开发者证书签名或 Apple 公证，系统可能提示来源未知。系统阻止运行时可在对应平台从源码构建，并按组织的安全策略签名和分发。
 
 1. 点击右上角「连接 API」，选择模拟盘或实盘。首次连接默认模拟盘。请使用对应环境的 HMAC API Key、Secret Key 和 Passphrase。密钥需具备统一账户读取委托和交易权限，不需要提现权限。不要把密钥放入代码、截图或聊天消息。
 2. 连接通过查询当前品种未成交委托验证读取权限。交易权限仍由交易所逐笔检查。模拟盘需要独立的模拟密钥，每次请求附带 paptrading 头。图表和盘口使用公开市场行情，模拟盘撮合结果可能不同。
@@ -189,13 +198,20 @@ npm run desktop:pack -- darwin x64
 npm run desktop:pack -- linux x64
 ```
 
+在目标系统执行上述打包后，可进一步生成安装包，输出目录是 `release/packages/`。
+
+- Linux x64 安装 dpkg、curl 和 squashfs-tools，运行 `bash desktop/packaging/linux.sh`。脚本下载并核对固定版本的 AppImage 运行时。
+- Windows x64 安装 Inno Setup 6 和 7-Zip，使用 PowerShell 7 运行 `./desktop/packaging/windows.ps1`。
+- macOS 在 Python 虚拟环境安装 `dmgbuild==1.6.7`，运行 `bash desktop/packaging/mac.sh arm64` 或 `bash desktop/packaging/mac.sh x64`。
+- 修改图标或安装背景的 SVG 后，可用 `npx playwright install chromium` 和 `node desktop/packaging/assets.js` 重新生成资源。普通打包直接使用仓库内的资源。
+
 `npm test` 使用本地模拟接口验证签名、数量规则、仓位方向、确认流程、超时处理和撤单。`npm run desktop:test` 需要图形环境和 Bitget 公开行情网络。测试在独立 Electron 进程中替换私有请求和确认框，不使用真实凭据。
 
 ## GitHub Actions 自动构建
 
 [Desktop tag build](../.github/workflows/desktop.yml) 在远端新建标签时运行。标签指向的提交需要包含工作流文件。普通分支推送、移动标签和删除标签不会启动打包。
 
-先执行单元测试，通过后在对应系统并行构建 Windows x64、Linux x64、macOS Apple Silicon 和 macOS Intel 四个 ZIP。两个 macOS 任务均使用 Intel 运行器，显式指定目标架构，打包后用 lipo 检查主程序架构。可在 Actions 对应运行的 Artifacts 下载，保留 14 天。
+先执行单元测试，再并行生成 Windows EXE 和 ZIP、Linux DEB 和 AppImage、macOS Apple Silicon 和 Intel 各一份 DMG。Windows 运行器验证静默安装和卸载。两个 macOS 任务均使用 Intel 运行器，挂载镜像后检查应用版本、架构和本地临时签名。可在 Actions 对应运行的 Artifacts 下载，保留 14 天。
 
 | 标签示例 | 构建版本 | 发布位置 |
 | --- | --- | --- |
@@ -210,7 +226,7 @@ git tag -a v1.2.3-rc.1 -m "Pulse v1.2.3-rc.1"
 git push origin refs/tags/v1.2.3-rc.1
 ```
 
-版本号只在构建工作区修改。四个压缩包全部通过校验后才创建 Release，附带 SHA256SUMS。发布任务使用 GitHub 内置令牌的 `contents: write` 权限，无需提供 Bitget 密钥或个人访问令牌。现有同名 Release 不会被覆盖。产物未配置开发者发布签名或 macOS 公证。
+版本号只在构建工作区修改。六个文件全部通过校验后才创建 Release，附带 SHA256SUMS.txt。发布任务使用 GitHub 内置令牌的 `contents: write` 权限，无需提供 Bitget 密钥或个人访问令牌。现有同名 Release 不会被覆盖。产物未配置开发者发布签名或 macOS 公证。
 
 ## 接口与边界
 
