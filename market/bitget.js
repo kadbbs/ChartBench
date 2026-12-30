@@ -181,6 +181,9 @@ export class Bitget {
         }
       })
     }
+    this.reconnect = () => {
+      if (socket.readyState < 2) socket.terminate()
+    }
     open()
     setInterval(() => {
       if (socket.readyState !== 1) return

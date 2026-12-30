@@ -1,7 +1,14 @@
 import { windowLayout } from './windows.js'
 import { CredentialStore } from './credentials.js'
 import { watchBest } from './streams.js'
-import { app, BrowserWindow, ipcMain, dialog, session } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  session,
+  powerMonitor,
+} from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
@@ -15,7 +22,8 @@ import { Trading, categories, openingSize, accountLeverage } from './trading.js'
 const instruments = new Map(),
   markets = new Map(),
   gateways = new Map()
-for (const config of sources().filter((s) => s.venue === 'BITGET')) {
+const feeds = sources().filter((s) => s.venue === 'BITGET')
+for (const config of feeds) {
   const engine = new Engine([{ ...config, lazy: true }])
   const hub = new Gateway(engine)
   for (const [id, item] of engine.instruments) {
@@ -316,6 +324,15 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler(
     (_wc, _permission, callback) => callback(false),
   )
+  powerMonitor.on('resume', () => {
+    task?.stop('系统恢复，请核对委托')
+    for (const { source } of feeds) source.reconnect?.()
+    if (trading.account)
+      window?.webContents.send('account', {
+        refresh: true,
+        warning: '系统已恢复，请核对账户、委托和保护单。',
+      })
+  })
   layouts = windowLayout(app.getPath('userData'))
   window = makeWindow(0)
   const sender = window.webContents

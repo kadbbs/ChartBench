@@ -181,6 +181,7 @@ export function workspace({ focus, subscribe, locked }) {
     panes.forEach((p, i) => {
       p.plot.hidden = i >= counts[layout] || (expanded && i !== selected)
       p.tools.hidden = i !== selected
+      paintPending(p)
       p.plot.classList.toggle('focused', i === selected)
     })
     $('kind').textContent = active().chart.isLine ? '切换 K 线' : '切换折线'
@@ -203,6 +204,7 @@ export function workspace({ focus, subscribe, locked }) {
       }
       const f = frames[i]
       if (p.id === asset.id && p.frame === f) continue
+      p.queue = null
       p.frame = f
       p.id = asset.id
       p.plot.dataset.frame = f
@@ -240,11 +242,25 @@ export function workspace({ focus, subscribe, locked }) {
       display()
     }
   })
+  // Coalesce changes while a chart is hidden. Repaint once on return.
+  function paintPending(p) {
+    if (p.plot.hidden || document.hidden || !p.queue) return
+    const { bars, full } = p.queue
+    p.queue = null
+    p.chart.apply([...bars.values()], full)
+  }
+  document.addEventListener('visibilitychange', () =>
+    views().forEach(paintPending),
+  )
   function flush() {
     scheduled = false
     for (const [frame, { full, bars }] of pending) {
-      const data = [...bars.values()]
-      for (const p of views()) if (p.frame === frame) p.chart.apply(data, full)
+      for (const p of views())
+        if (p.frame === frame) {
+          if (full || !p.queue) p.queue = { bars: new Map(), full }
+          for (const [time, b] of bars) p.queue.bars.set(time, b)
+          paintPending(p)
+        }
     }
     pending.clear()
   }
