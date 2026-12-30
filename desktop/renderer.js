@@ -316,6 +316,13 @@ function setState() {
     'venue',
     'connect',
     'dismiss',
+    'remember',
+    'forgetKeys',
+    'replaceKeys',
+    'liveCheck',
+    'phrase',
+    'key',
+    'secret',
     'mode',
     'price',
     'qty',
@@ -864,16 +871,51 @@ $('keys').onclick = () => {
         '已断开 API，客户端联动已停止。已有订单仍由交易所处理，请核对持仓。',
       )
     })
-  $('credentials').reset()
-  $('mode').onchange()
+  return act(async () => {
+    savedKeys = await invoke('savedKeys')
+    $('credentials').reset()
+    $('mode').onchange()
+    $('settingsDialog').showModal()
+  }).then(() => {
+    if ($('settingsDialog').open)
+      ($('key').hidden ? $('phrase') : $('key')).focus()
+  })
+}
+let savedKeys = {}
+function showKeys(saved) {
   $('keyError').textContent = ''
-  $('settingsDialog').showModal()
+  $('key').value = $('secret').value = $('phrase').value = ''
+  $('key').hidden = $('secret').hidden = $('rememberRow').hidden = saved
+  $('key').required = $('secret').required = !saved
+  $('savedRow').hidden = !saved
+  $('remember').checked = true
+  $('forgetKeys').textContent = '删除'
+  $('connect').textContent = saved ? '解锁并连接' : '验证并连接'
 }
 $('mode').onchange = () => {
   const actual = $('mode').value === 'live'
   $('liveLabel').hidden = !actual
   $('liveCheck').required = actual
   $('liveCheck').checked = false
+  showKeys(savedKeys[$('mode').value])
+}
+$('replaceKeys').onclick = () => {
+  showKeys(false)
+  $('key').focus()
+}
+$('forgetKeys').onclick = () => {
+  if ($('forgetKeys').textContent === '删除') {
+    $('forgetKeys').textContent = '确认删除'
+    return
+  }
+  act(async () => {
+    try {
+      savedKeys = await invoke('forgetKeys', { environment: $('mode').value })
+      $('mode').onchange()
+    } catch (err) {
+      $('keyError').textContent = err.message
+    }
+  })
 }
 $('dismiss').onclick = () => $('settingsDialog').close()
 $('settingsDialog').oncancel = (e) => {
@@ -892,14 +934,22 @@ $('credentials').onsubmit = (e) => {
     $('keyError').textContent = '正在校验当前委托读取权限…'
     $('key').value = $('secret').value = $('phrase').value = ''
     try {
-      const result = await invoke('connect', { keys })
+      const result = await invoke('connect', {
+        keys,
+        saved: !$('savedRow').hidden,
+        remember: $('remember').checked,
+        liveConfirmed: $('liveCheck').checked,
+      })
       sizeScope = null
       mode = result.mode
       $('settingsDialog').close()
       renderOrders(result.orders)
       await loadOrders()
       updateTicket()
-      message('已连接。同向一价点击即下单。')
+      message(
+        result.warning || '已连接。同向一价和图上挂单点击即下单。',
+        !!result.warning,
+      )
     } catch (err) {
       $('keyError').textContent = err.message
     }

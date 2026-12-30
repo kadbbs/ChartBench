@@ -561,3 +561,25 @@ dialog {
 #markNote:empty {
   display: none;
 }
+#savedRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #9ebcff;
+}
+#savedRow span {
+  flex: 1;
+}
+#savedRow button {
+  padding: 0 6px;
+  background: #202e42;
+}
+#savedRow #forgetKeys {
+  color: #ff8294;
+}
+#credentials #rememberRow,
+#credentials #liveLabel {
+  justify-content: flex-start;
+  gap: 7px;
+  height: 26px;
+}

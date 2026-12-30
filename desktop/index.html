@@ -287,6 +287,11 @@
           <option value="demo">模拟盘 · 使用模拟盘 API Key</option>
           <option value="live">实盘 · 使用真实资金</option>
         </select>
+        <div id="savedRow" hidden>
+          <span>已在本机加密保存</span>
+          <button id="replaceKeys" type="button">更换密钥</button>
+          <button id="forgetKeys" type="button">删除</button>
+        </div>
         <input
           id="key"
           placeholder="API Key"
@@ -303,18 +308,22 @@
         />
         <input
           id="phrase"
-          placeholder="Passphrase"
+          placeholder="Bitget API Passphrase（口令）"
           type="password"
           required
           autocomplete="off"
         />
+        <label id="rememberRow"
+          ><input id="remember" type="checkbox" checked />在本机加密保存 API Key
+          和 Secret</label
+        >
         <label id="liveLabel" hidden
           ><input
             type="checkbox"
             id="liveCheck"
           />我确认开启实盘，委托会使用真实资金</label
         >
-        <p>密钥仅在本次应用会话中使用。退出连接不会撤销已提交的委托。</p>
+        <p>不保存 Passphrase。断开连接不会撤销已提交的委托。</p>
         <div id="keyError" role="alert"></div>
         <button id="connect">验证并连接</button>
       </form>

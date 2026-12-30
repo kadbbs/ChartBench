@@ -98,119 +98,7 @@ try {
   )
   await page.click('#dismiss')
   // Replace requests in this test process only, before providing fictitious credentials.
-  await app.evaluate(({ dialog }) => {
-    const real = globalThis.fetch
-    globalThis.mockOrders = []
-    globalThis.lev = '10'
-    globalThis.channels = {}
-    globalThis.mockPositions = [
-      {
-        category: 'USDT-FUTURES',
-        symbol: 'BTCUSDT',
-        holdMode: 'one_way_mode',
-        posSide: 'long',
-        avgPrice: '49900',
-        available: '0.01',
-        total: '0.01',
-      },
-    ]
-    globalThis.mockGuards = []
-    const Native = globalThis.WebSocket
-    globalThis.WebSocket = class {
-      constructor(url) {
-        if (!url.startsWith('wss://wspap.bitget.com/v3/'))
-          return new Native(url)
-        queueMicrotask(() => this.onopen())
-      }
-      close() {}
-      send(raw) {
-        const {
-          op,
-          args: [arg],
-        } = JSON.parse(raw)
-        const send = (msg) => this.onmessage({ data: JSON.stringify(msg) })
-        if (op === 'login') return send({ event: 'login', code: '0' })
-        send({ event: 'subscribe', arg })
-        if (arg.topic === 'books1') {
-          globalThis.pushBook = (bid = '50000', ask = '50000.1') =>
-            send({
-              arg,
-              data: [{ a: [[ask]], b: [[bid]], ts: Date.now() }],
-            })
-          globalThis.pushBook()
-        } else {
-          const push = (row) => send({ arg, data: [row] })
-          if (arg.topic === 'order') globalThis.pushOrder = push
-          globalThis.channels[arg.topic] ??= push
-        }
-      }
-    }
-    globalThis.fetch = async (url, options) => {
-      if (!url.startsWith('https://api.bitget.com/api/v3/'))
-        return real(url, options)
-      if (options.headers.paptrading !== '1') throw Error('Expected demo')
-      const out = (data) => Response.json({ code: '00000', data })
-      if (url.includes('/market/instruments'))
-        return out([
-          {
-            category: 'USDT-FUTURES',
-            symbol: 'BTCUSDT',
-            status: 'online',
-            quantityPrecision: '4',
-            pricePrecision: '1',
-            minOrderQty: '0.0001',
-          },
-        ])
-      if (url.includes('/account/settings'))
-        return out({
-          holdMode: 'one_way_mode',
-          symbolConfigList: [
-            {
-              category: 'USDT-FUTURES',
-              symbol: 'BTCUSDT',
-              marginMode: 'crossed',
-              leverage: globalThis.lev,
-            },
-          ],
-        })
-      if (url.endsWith('/account/set-leverage')) {
-        globalThis.lev = JSON.parse(options.body).leverage
-        return out('success')
-      }
-      if (url.includes('/current-position'))
-        return out({ list: globalThis.mockPositions })
-      if (url.includes('/unfilled-strategy-orders'))
-        return out(globalThis.mockGuards)
-      if (url.includes('/unfilled-orders'))
-        return out({ list: globalThis.mockOrders })
-      if (url.includes('/order-info'))
-        return out({ ...globalThis.mockOrders.at(-1), orderStatus: 'live' })
-      if (url.endsWith('/place-order')) {
-        globalThis.placeCount = (globalThis.placeCount || 0) + 1
-        const item = {
-          ...JSON.parse(options.body),
-          orderId: String(123 + globalThis.mockOrders.length),
-          cumExecQty: '0',
-        }
-        globalThis.mockOrders.push(item)
-        return out(item)
-      }
-      if (url.endsWith('/cancel-order')) {
-        const row = globalThis.mockOrders.pop()
-        globalThis.pushOrder?.({
-          ...row,
-          orderStatus: 'cancelled',
-          cancelReason: 'normal_cancel',
-        })
-        return out(row)
-      }
-      throw Error('unexpected test request')
-    }
-    dialog.showMessageBox = async (_win, opts) => {
-      globalThis.confirmation = opts
-      return { response: 1 }
-    }
-  })
+  await app.evaluate(mockBitget)
   await page.click('#keys')
   for (const name of ['key', 'secret', 'phrase'])
     await page.fill('#' + name, 'fixture')
@@ -453,6 +341,22 @@ try {
   await page.click('#ind')
   await page.uncheck('#indBody input[name=macd]')
   await page.click('#indClose')
+  await page.click('#keys')
+  await page.waitForSelector('#savedRow')
+  assert.equal(await page.isVisible('#secret'), false)
+  assert.equal(await page.inputValue('#key'), '')
+  await page.fill('#phrase', 'wrong')
+  await page.click('#connect')
+  await page.waitForFunction(() =>
+    document.querySelector('#keyError').textContent.includes('Passphrase'),
+  )
+  await page.fill('#phrase', 'fixture')
+  await page.click('#connect')
+  await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  await page.click('#keys')
+  await page.waitForFunction(
+    () => document.querySelector('#keys').textContent === '连接 API',
+  )
   assert.deepEqual(errors, [])
   await page.selectOption('#sizeMode', 'quote')
   assert.equal(await page.inputValue('#qty'), '1234')
@@ -463,6 +367,7 @@ try {
 const reopened = await launch()
 try {
   const page = await reopened.firstWindow()
+  await reopened.evaluate(mockBitget)
   await page.waitForSelector('#symbol option', { state: 'attached' })
   await page.selectOption('#venue', 'PERP')
   assert.equal(await page.inputValue('#sizeMode'), 'quote')
@@ -474,7 +379,153 @@ try {
   await page.click('#ind')
   assert.equal(await page.isChecked('#indBody input[name=macd]'), false)
   assert.equal(await page.isVisible('#macd'), false)
+  await page.click('#indClose')
+  await page.click('#keys')
+  await page.waitForSelector('#savedRow')
+  assert.equal(await page.inputValue('#phrase'), '')
+  await page.selectOption('#mode', 'live')
+  assert.equal(await page.isVisible('#secret'), true)
+  await page.selectOption('#mode', 'demo')
+  assert.equal(await page.isVisible('#secret'), false)
+  await page.fill('#phrase', 'fixture')
+  await page.click('#connect')
+  await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  await page.click('#keys')
+  await page.waitForFunction(
+    () => document.querySelector('#keys').textContent === '连接 API',
+  )
+  await page.click('#keys')
+  await page.click('#forgetKeys')
+  await page.click('#forgetKeys')
+  await page.waitForSelector('#secret')
+  await page.click('#dismiss')
+  await page.click('#keys')
+  await page.waitForSelector('#key')
+  await page.uncheck('#remember')
+  for (const name of ['key', 'secret', 'phrase'])
+    await page.fill('#' + name, 'fixture')
+  await page.click('#connect')
+  await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  await page.click('#keys')
+  await page.waitForFunction(
+    () => document.querySelector('#keys').textContent === '连接 API',
+  )
+  await page.click('#keys')
+  await page.waitForSelector('#secret')
   console.log('Desktop UI and restart checks passed')
 } finally {
   await reopened.close()
+}
+
+function mockBitget({ dialog }) {
+  const real = globalThis.fetch
+  globalThis.mockOrders = []
+  globalThis.lev = '10'
+  globalThis.channels = {}
+  globalThis.mockPositions = [
+    {
+      category: 'USDT-FUTURES',
+      symbol: 'BTCUSDT',
+      holdMode: 'one_way_mode',
+      posSide: 'long',
+      avgPrice: '49900',
+      available: '0.01',
+      total: '0.01',
+    },
+  ]
+  globalThis.mockGuards = []
+  const Native = globalThis.WebSocket
+  globalThis.WebSocket = class {
+    constructor(url) {
+      if (!url.startsWith('wss://wspap.bitget.com/v3/')) return new Native(url)
+      queueMicrotask(() => this.onopen())
+    }
+    close() {}
+    send(raw) {
+      const {
+        op,
+        args: [arg],
+      } = JSON.parse(raw)
+      const send = (msg) => this.onmessage({ data: JSON.stringify(msg) })
+      if (op === 'login') return send({ event: 'login', code: '0' })
+      send({ event: 'subscribe', arg })
+      if (arg.topic === 'books1') {
+        globalThis.pushBook = (bid = '50000', ask = '50000.1') =>
+          send({
+            arg,
+            data: [{ a: [[ask]], b: [[bid]], ts: Date.now() }],
+          })
+        globalThis.pushBook()
+      } else {
+        const push = (row) => send({ arg, data: [row] })
+        if (arg.topic === 'order') globalThis.pushOrder = push
+        globalThis.channels[arg.topic] ??= push
+      }
+    }
+  }
+  globalThis.fetch = async (url, options) => {
+    if (!url.startsWith('https://api.bitget.com/api/v3/'))
+      return real(url, options)
+    if (options.headers.paptrading !== '1') throw Error('Expected demo')
+    const out = (data) => Response.json({ code: '00000', data })
+    if (url.includes('/market/instruments'))
+      return out([
+        {
+          category: 'USDT-FUTURES',
+          symbol: 'BTCUSDT',
+          status: 'online',
+          quantityPrecision: '4',
+          pricePrecision: '1',
+          minOrderQty: '0.0001',
+        },
+      ])
+    if (url.includes('/account/settings'))
+      return out({
+        holdMode: 'one_way_mode',
+        symbolConfigList: [
+          {
+            category: 'USDT-FUTURES',
+            symbol: 'BTCUSDT',
+            marginMode: 'crossed',
+            leverage: globalThis.lev,
+          },
+        ],
+      })
+    if (url.endsWith('/account/set-leverage')) {
+      globalThis.lev = JSON.parse(options.body).leverage
+      return out('success')
+    }
+    if (url.includes('/current-position'))
+      return out({ list: globalThis.mockPositions })
+    if (url.includes('/unfilled-strategy-orders'))
+      return out(globalThis.mockGuards)
+    if (url.includes('/unfilled-orders'))
+      return out({ list: globalThis.mockOrders })
+    if (url.includes('/order-info'))
+      return out({ ...globalThis.mockOrders.at(-1), orderStatus: 'live' })
+    if (url.endsWith('/place-order')) {
+      globalThis.placeCount = (globalThis.placeCount || 0) + 1
+      const item = {
+        ...JSON.parse(options.body),
+        orderId: String(123 + globalThis.mockOrders.length),
+        cumExecQty: '0',
+      }
+      globalThis.mockOrders.push(item)
+      return out(item)
+    }
+    if (url.endsWith('/cancel-order')) {
+      const row = globalThis.mockOrders.pop()
+      globalThis.pushOrder?.({
+        ...row,
+        orderStatus: 'cancelled',
+        cancelReason: 'normal_cancel',
+      })
+      return out(row)
+    }
+    throw Error('unexpected test request')
+  }
+  dialog.showMessageBox = async (_win, opts) => {
+    globalThis.confirmation = opts
+    return { response: 1 }
+  }
 }

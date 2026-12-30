@@ -1,3 +1,4 @@
+import { CredentialStore } from './credentials.js'
 import { watchBest } from './streams.js'
 import { app, BrowserWindow, ipcMain, dialog, session } from 'electron'
 import path from 'node:path'
@@ -27,7 +28,7 @@ for (const config of sources().filter((s) => s.venue === 'BITGET')) {
 }
 
 const page = pathToFileURL(path.join(__dirname, 'index.html')).href
-let window, connection, task
+let window, connection, task, credentials
 function verify(event) {
   if (
     !window ||
@@ -88,6 +89,16 @@ ipcMain.handle('market', (e, id, frame, revision) => {
 ipcMain.handle('trade', async (e, action, data) => {
   verify(e)
   try {
+    if (action === 'savedKeys') return { value: credentials.status() }
+    if (action === 'forgetKeys') {
+      if (trading.account || trading.busy) throw Error('请先断开账户')
+      try {
+        await credentials.forget(data.environment)
+      } catch {
+        throw Error('无法删除本机密钥，请检查文件权限')
+      }
+      return { value: credentials.status() }
+    }
     if (action === 'watchBest') {
       const a = trading.account,
         market = markets.get(data.id)
@@ -176,6 +187,15 @@ ipcMain.handle('trade', async (e, action, data) => {
         task = null
       }
     }
+    if (action === 'connect') {
+      if (data.keys.mode === 'live' && data.liveConfirmed !== true)
+        throw Error('请确认开启实盘')
+      if (data.saved)
+        data.keys = await credentials.unlock(
+          data.keys.mode,
+          data.keys.passphrase,
+        )
+    }
     const value = await trading.run(action, data)
     if (action === 'connect') {
       const account = trading.account
@@ -194,6 +214,13 @@ ipcMain.handle('trade', async (e, action, data) => {
           if (task?.plan === plan) task.stop(reason)
         },
       )
+      if (!data.saved && data.remember) {
+        try {
+          await credentials.save(account.mode, account.credentials)
+        } catch {
+          value.warning = '已连接，但本次密钥未能保存到本机。'
+        }
+      }
     }
     return { value }
   } catch (error) {
@@ -202,6 +229,7 @@ ipcMain.handle('trade', async (e, action, data) => {
 })
 
 app.whenReady().then(() => {
+  credentials = new CredentialStore(app.getPath('userData'))
   session.defaultSession.setPermissionRequestHandler(
     (_wc, _permission, callback) => callback(false),
   )
