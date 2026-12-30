@@ -1,3 +1,4 @@
+import { zoneView } from './zone-view.js'
 // Keep the DOM handles separate from the chart's price lines and reuse them on ticks.
 export function lineControls(pane, dispatch) {
   const plot = pane.plot
@@ -25,7 +26,13 @@ export function lineControls(pane, dispatch) {
     guide.style.top = y + 'px'
     drag.handle.textContent = drag.price || '取消'
     drag.handle.parentElement.style.top = y + 'px'
-    if (drag.field !== 'amend' && drag.price && !drag.queued) {
+    if (!drag.price) {
+      drag.zones = null
+      position()
+      return
+    }
+    const field = drag.field === 'amend' ? drag.item.field : drag.field
+    if (['takeProfit', 'stopLoss'].includes(field) && !drag.queued) {
       const current = drag
       current.queued = true
       requestAnimationFrame(async () => {
@@ -33,12 +40,14 @@ export function lineControls(pane, dispatch) {
         if (current !== drag || !current.price) return
         const price = current.price
         try {
-          const text = await dispatch('preview', current.item, {
+          const { zones, text } = await dispatch('zonePreview', current.item, {
             price,
-            field: current.field,
+            field,
           })
-          if (drag === current && price === current.price)
-            guide.textContent = text || ''
+          if (drag !== current || price !== current.price) return
+          current.zones = zones
+          guide.textContent = text || ''
+          position()
         } catch {}
       })
     }
@@ -86,6 +95,7 @@ export function lineControls(pane, dispatch) {
       }
     }
     if (pos) {
+      node.zone = zoneView(plot, item.row.posSide)
       action.onclick = () => dispatch('close', node.item)
       for (const [field, name] of [
         ['takeProfit', 'TP'],
@@ -129,6 +139,14 @@ export function lineControls(pane, dispatch) {
       let last = -20
       const places = []
       for (const node of chips.values()) {
+        if (node.zone) {
+          const { row, price, zone } = node.item
+          node.zone.update(
+            pane.chart,
+            price,
+            drag?.zones?.[row.posSide] ?? zone,
+          )
+        }
         const y = pane.chart.yForPrice(node.item.price)
         node.hidden = y == null || !pane.chart.priceForY(y)
         if (!node.hidden) places.push({ node, y })
@@ -163,6 +181,7 @@ export function lineControls(pane, dispatch) {
     for (const [key, node] of chips)
       if (!keep.has(key)) {
         if (node === drag?.handle.parentElement) reset()
+        node.zone?.remove()
         node.remove()
         chips.delete(key)
       }

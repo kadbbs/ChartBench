@@ -1,17 +1,9 @@
+import { seconds as durations } from '../market/frames.js'
 import { lineControls } from './line-controls.js'
 import { graph } from '../web/chart.js'
 
 const $ = (id) => document.getElementById(id)
 const counts = { one: 1, pair: 2, stack: 2, three: 3, quad: 4 }
-const durations = {
-  '1m': 60,
-  '5m': 300,
-  '15m': 900,
-  '30m': 1800,
-  '1H': 3600,
-  '4H': 14400,
-  '1Dutc': 86400,
-}
 const label = (f) =>
   f === '1Dutc' ? '1日' : f.replace('m', '分').replace('H', '小时')
 const slot = new URLSearchParams(location.search).get('monitor')

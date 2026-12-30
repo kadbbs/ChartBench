@@ -1,3 +1,4 @@
+import { positionZones } from './zones.js'
 import { profile } from '../market/studies.js'
 import { review } from './review.js'
 import { windowLayout } from './windows.js'
@@ -236,17 +237,16 @@ ipcMain.handle('trade', async (e, action, data) => {
       a.sizeRules.set(data.id, spec)
       return { value: { leverage } }
     }
-    if (action === 'guardPreview') {
+    if (action === 'guardPreview' || action === 'zonePreview') {
       const account = trading.account
       if (!account || account.mode !== data.mode) return {}
       const quote = gateways.get(data.id)?.engine.states.get(data.id)?.quote
-      return {
-        value: guardPreview(
-          data,
-          account.sizeRules?.get(data.id),
-          quote?.price,
-        ),
-      }
+      const zones =
+        action === 'zonePreview' ? positionZones(data, data.edit) : null
+      const text = data.anchor
+        ? guardPreview(data, account.sizeRules?.get(data.id), quote?.price)
+        : ''
+      return { value: zones ? { zones, text } : text }
     }
     if (action === 'preview') {
       const market = markets.get(data.id),
@@ -317,7 +317,9 @@ ipcMain.handle('trade', async (e, action, data) => {
         order.protectedEntry = a.guard.entries.has(order.clientOid)
       }
       const audit = detail.positions ? a.guard.audit(market, detail) : undefined
-      return { value: { orders, ...detail, audit } }
+      return {
+        value: { orders, ...detail, audit, zones: positionZones(detail) },
+      }
     }
     if (task) throw Error('请先停止当前追单')
     if (action === 'chase') {

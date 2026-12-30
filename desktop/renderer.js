@@ -123,6 +123,17 @@ function redrawLevels() {
     shareLevels()
   }
 }
+let showZones = localStorage.getItem('desk.zones') !== 'off'
+function toggleZones() {
+  document.body.classList.toggle('hideZones', !showZones)
+  $('zones').textContent = showZones ? '隐藏区间' : '显示区间'
+}
+toggleZones()
+$('zones').onclick = () => {
+  showZones = !showZones
+  localStorage.setItem('desk.zones', showZones ? 'on' : 'off')
+  toggleZones()
+}
 $('lines').onclick = () => {
   visible = !visible
   journal?.visibility(visible)
@@ -160,7 +171,9 @@ api.account?.((data) => {
   if (data.warning) warn(data.warning)
   if (data.refresh) scheduleRefresh()
 })
-function renderDetails(positions = [], strategies = []) {
+let guards = []
+function renderDetails(positions = [], strategies = [], zones = {}) {
+  guards = strategies
   strip.update(positions, asset)
   const box = $('orderList')
   if (positions.length || strategies.length)
@@ -190,6 +203,7 @@ function renderDetails(positions = [], strategies = []) {
         key: 'position' + row.posSide,
         row,
         field: 'position',
+        zone: zones[row.posSide],
         base: title,
         price: row.avgPrice,
         title:
@@ -713,12 +727,17 @@ function quick(row) {
   $('quickDialog').showModal()
 }
 function lineAction(type, item, price) {
-  if (type === 'preview')
-    return invoke('guardPreview', {
+  if (type === 'zonePreview') {
+    const anchor = item.field === 'position' ? item.row : undefined
+    return invoke('zonePreview', {
+      positions: positions(),
+      strategies: guards,
       ...price,
-      anchor: item.row,
-      other: otherPrice(item.row, price.field),
+      anchor,
+      other: anchor && otherPrice(anchor, price.field),
+      edit: { ...price, posSide: anchor?.posSide, orderId: item.row.orderId },
     })
+  }
   if (
     busy ||
     tradeLocked ||
@@ -1335,7 +1354,7 @@ async function loadOrders() {
     const result = await invoke('snapshot')
     if (n !== generation || id !== asset.id || !mode) return
     renderOrders(result.orders)
-    renderDetails(result.positions, result.strategies)
+    renderDetails(result.positions, result.strategies, result.zones)
     $('audit').textContent = result.audit || ''
     $('audit').hidden = !result.audit
     if (result.warning) warn(result.warning)

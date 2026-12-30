@@ -9,6 +9,9 @@ export async function checkWorkspace(app, page, errors) {
     await plots.evaluateAll((nodes) => nodes.map((n) => n.dataset.frame)),
     ['1H', '15m', '5m', '1m'],
   )
+  await page.waitForFunction(
+    () => document.querySelectorAll('.barCountdown:not([hidden])').length === 4,
+  )
   const split = await page.locator('.divider.x').boundingBox()
   const before = await plots.first().boundingBox()
   await page.mouse.move(split.x + 3, split.y + 50)

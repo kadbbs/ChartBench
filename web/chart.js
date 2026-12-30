@@ -1,3 +1,4 @@
+import { countdown } from './countdown.js'
 import { studies, profile } from '../market/studies.js'
 import { loadVisibility } from './indicators.js'
 import {
@@ -305,6 +306,16 @@ export function graph({
     if (p.getHTMLElement()) observer.observe(p.getHTMLElement())
   })
   const ts = chart.timeScale()
+  let levelPrices = []
+  const timer = countdown(el('plot'), () => ({
+    y: head ? (mode ? line : candle).priceToCoordinate(head.close) : null,
+    height: panes[0].getHeight(),
+    right: chart.priceScale('right').width(),
+    levels: levelPrices.map((price) =>
+      (mode ? line : candle).priceToCoordinate(price),
+    ),
+  }))
+  panes[0].attachPrimitive({ updateAllViews: timer.position })
   function reset() {
     chart.priceScale('right').applyOptions({ autoScale: true })
     ts.applyOptions({ barSpacing: 9, rightOffset: 6 })
@@ -388,7 +399,10 @@ export function graph({
       rows.set(b.time, b)
       head = b
     }
-    if (full || head?.time !== prevTime) paintFills()
+    if (full || head?.time !== prevTime) {
+      timer.set(head?.time, interval)
+      paintFills()
+    }
     if (full) {
       if (initial) reset()
       requestAnimationFrame(position)
@@ -577,6 +591,7 @@ export function graph({
   select(0)
   const tradeLines = new Map()
   function levels(items) {
+    levelPrices = items.map((item) => Number(item.price))
     const keys = new Set(items.map((item) => item.key))
     for (const [key, pair] of tradeLines) {
       if (keys.has(key)) continue
@@ -637,6 +652,7 @@ export function graph({
       select(0)
     },
     yForPrice: (price) => (mode ? line : candle).priceToCoordinate(+price),
+    plotSize: () => ({ width: ts.width(), height: panes[0].getHeight() }),
     canMarkPrice: (x) => !tool && head && x >= 0 && x < ts.width(),
     priceForY: (y) =>
       y >= 0 && y < panes[0].getHeight()
@@ -646,6 +662,7 @@ export function graph({
     reset,
     visible,
     change(s, t, p, seconds) {
+      timer.set()
       interval = seconds
       symbol = s
       frame = t

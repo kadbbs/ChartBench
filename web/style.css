@@ -851,3 +851,18 @@ dialog:has(.studyPanel) {
     height: 30px;
   }
 }
+
+.barCountdown {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  pointer-events: none;
+  background: #243248;
+  color: #d9e6fb;
+  font: 600 11px/18px ui-monospace, monospace;
+  text-align: center;
+}
+.barCountdown.urgent {
+  background: #ffbf55;
+  color: #211a0d;
+}

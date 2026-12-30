@@ -1134,3 +1134,62 @@ body:not(.zen) #stripProgress {
   background: #412f1c;
   flex: none;
 }
+
+.riskZone {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+  container-type: inline-size;
+}
+.hideZones .riskZone {
+  display: none;
+}
+.riskZone > div {
+  position: absolute;
+  left: 0;
+  width: 66%;
+  background: linear-gradient(90deg, #19c59c32 80%, transparent);
+}
+.riskZone > div.loss {
+  background: linear-gradient(90deg, #ff536b30 80%, transparent);
+}
+.riskZone > span {
+  position: absolute;
+  left: min(25%, 180px);
+  transform: translateY(-50%);
+  display: flex;
+  gap: 9px;
+  padding: 3px 7px;
+  border: 1px solid #416189;
+  border-radius: 4px;
+  background: #101925f5;
+  color: #cee0ff;
+  font:
+    11px/14px ui-monospace,
+    monospace;
+  white-space: nowrap;
+}
+.riskZone.short > span {
+  left: auto;
+  right: 12%;
+}
+.riskZone .positive {
+  color: #33d9b2;
+}
+.riskZone .negative {
+  color: #ff778a;
+}
+@container (width < 540px) {
+  .riskZone > span {
+    left: auto;
+    right: 3px;
+  }
+  .riskZone > span b {
+    display: none;
+  }
+  .riskZone > span:not(:has(b + b)) {
+    display: none;
+  }
+}

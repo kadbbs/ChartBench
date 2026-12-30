@@ -1,15 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { Series, depth, spark } from './indicators.js'
 
-export const seconds = {
-  '1m': 60,
-  '5m': 300,
-  '15m': 900,
-  '30m': 1800,
-  '1H': 3600,
-  '4H': 14400,
-  '1Dutc': 86400,
-}
+import { seconds } from './frames.js'
+export { seconds }
 
 // Each tick carries incremental base size, never a cumulative session total.
 function aggregate(group, tick) {

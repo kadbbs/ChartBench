@@ -1,3 +1,4 @@
+import { seconds } from '../market/frames.js'
 import { indicatorPanel } from './indicators.js'
 import btc from 'cryptocurrency-icons/svg/color/btc.svg'
 import eth from 'cryptocurrency-icons/svg/color/eth.svg'
@@ -433,7 +434,7 @@ async function run() {
     book = null
     trades = []
     switchTab(tab)
-    chart.change(a.symbol, names[f], a.precision)
+    chart.change(a.symbol, names[f], a.precision, seconds[f])
     status(false)
     const ws = (socket = new WebSocket(
       (location.protocol === 'https:' ? 'wss://' : 'ws://') +

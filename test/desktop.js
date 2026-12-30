@@ -327,6 +327,7 @@ try {
   await page.mouse.down()
   await page.mouse.move(tpHandle.x + 6, tpHandle.y - 35, { steps: 5 })
   await page.waitForSelector('.amendGuide:has-text("毛盈亏")')
+  await page.waitForSelector('.riskZone .positive')
   await page.screenshot({ path: '/tmp/position-controls.png' })
   await page.mouse.up()
   await page.waitForFunction(() =>
@@ -343,6 +344,34 @@ try {
   await page.click('#positionBody button')
   await page.waitForFunction(() =>
     document.querySelector('#orderList').textContent.includes('止损'),
+  )
+  assert.equal(
+    await app.evaluate(() => globalThis.mockGuards[0].takeProfit),
+    trigger.takeProfit,
+  )
+  const ratio = page.locator('.riskZone:visible > span')
+  await page.waitForSelector('.riskZone:visible > span:has-text("盈亏比")')
+  const original = await ratio.innerText()
+  await page.screenshot({ path: '/tmp/position-zones.png' })
+  await page.click('#zones')
+  assert.equal(await ratio.count(), 0)
+  assert.ok(await page.isVisible('.guardHandle.takeProfit'))
+  await page.click('#zones')
+  const handle = await page
+    .locator('.tradeChip .amend:text("止盈")')
+    .boundingBox()
+  await page.mouse.move(handle.x + 5, handle.y + 6)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + 5, handle.y - 12, { steps: 4 })
+  await page.waitForFunction(
+    (before) => document.querySelector('.riskZone > span').innerText !== before,
+    original,
+  )
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
+  await page.waitForFunction(
+    (before) => document.querySelector('.riskZone > span').innerText === before,
+    original,
   )
   assert.equal(
     await app.evaluate(() => globalThis.mockGuards[0].takeProfit),

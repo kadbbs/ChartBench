@@ -25,6 +25,11 @@ try {
   })
   await page.goto(process.env.URL || 'http://127.0.0.1:3000')
   await page.waitForSelector('#legend b')
+  await page.waitForSelector('.barCountdown')
+  assert.match(
+    await page.innerText('.barCountdown'),
+    /^(?:\d{2}:)?\d{2}:\d{2}$/,
+  )
   await page.waitForSelector('.middle')
   await page.waitForSelector('#state.up')
   assert.equal(await page.locator('.row').count(), 12)
