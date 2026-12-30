@@ -491,7 +491,7 @@ function updateTicket() {
     (chase
       ? '预览自动追单 · '
       : orderType === 'join'
-        ? '预览单次挂单 · '
+        ? '一键挂单 · '
         : '预览') +
     intent +
     (closing && $('position').value === 'one' ? ' · 只减仓' : '')
@@ -767,12 +767,17 @@ $('credentials').onsubmit = (e) => {
       renderOrders(result.orders)
       await loadOrders()
       updateTicket()
-      message('已连接，委托前需再次确认。')
+      message('已连接。同向一价点击即下单。')
     } catch (err) {
       $('keyError').textContent = err.message
     }
   })
 }
+// Editing a quantity or looking up an order must not implicitly send a trade.
+$('ticket').addEventListener('keydown', (e) => {
+  if (orderType === 'join' && e.key === 'Enter' && e.target.tagName === 'INPUT')
+    e.preventDefault()
+})
 $('ticket').onsubmit = (e) => {
   e.preventDefault()
   if (!mode || !live) return

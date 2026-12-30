@@ -227,11 +227,17 @@ try {
   await page.waitForFunction(
     () => document.querySelector('#bestPrice').textContent === '50001.1',
   )
-  await page.locator('#ticket').evaluate((el) => (el.parentNode.scrollTop = 0))
+  await app.evaluate(() => {
+    globalThis.confirmation = null
+  })
+  assert.match(await page.innerText('#submit'), /一键挂单/)
+  await page.press('#qty', 'Enter')
+  assert.equal(await app.evaluate(() => globalThis.placeCount), 1)
   await page.screenshot({ path: '/tmp/pulse-ticket.png' })
   await page.click('#submit')
   await page.waitForSelector('.order button')
   const once = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(await app.evaluate(() => globalThis.confirmation), null)
   assert.equal(once.price, '50001.1')
   assert.equal(once.timeInForce, 'post_only')
   assert.equal(once.reduceOnly, 'yes')
@@ -249,6 +255,16 @@ try {
   )
   await page.waitForSelector('.order', { state: 'detached' })
   assert.equal(await app.evaluate(() => globalThis.placeCount), 2)
+  assert.equal(await page.innerText('#bestPrice'), '50000.1')
+  await page.click('#submit')
+  await page.waitForSelector('.order button')
+  assert.equal(
+    await app.evaluate(() => globalThis.mockOrders[0].price),
+    '50000.1',
+  )
+  assert.equal(await app.evaluate(() => globalThis.confirmation), null)
+  await page.click('.order button')
+  await page.waitForSelector('.order', { state: 'detached' })
   await page.click('#types [value="chase"]')
   await page.fill('#qty', '0.001')
   await page.click('#submit')

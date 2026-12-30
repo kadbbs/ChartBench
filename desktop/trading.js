@@ -437,7 +437,15 @@ export class Trading {
       if (action === 'place') {
         const spec = await a.rules(market)
         const join = data.orderType === 'join'
+        const checkAccount = async () => {
+          await verifyLeverage(a, market, data)
+          await checkIntent(a, market, data)
+          if (data.protection) await a.guard.checkStart({ market })
+          if (this.account !== a) throw Error('交易会话已结束')
+        }
         if (join) {
+          // Read the book after account I/O so sizing and protection use the submission price.
+          await checkAccount()
           if (!a.quotes) throw Error('请等待同向一价行情')
           data = {
             ...data,
@@ -465,26 +473,17 @@ export class Trading {
         const plan = data.protection
           ? await a.guard.prepare(market, data, spec, price)
           : null
-        if (
-          !(await this.confirm(
-            env + ' · 确认下单',
-            describe(order) +
-              (join
-                ? '\n同向一价 · 已锁定预览价，仅挂一次，不追价、不转市价。'
-                : '') +
-              sized.detail +
-              (plan?.detail || ''),
-          ))
-        )
-          return { skipped: true }
-        await verifyLeverage(a, market, data)
-        await checkIntent(a, market, data)
-        if (this.account !== a) throw Error('交易会话已结束')
-        if (plan) await a.guard.checkStart(plan)
         if (join) {
-          if (!a.quotes) throw Error('同向一价行情已断开')
-          a.quotes.price(market, data.side) // Check freshness again without changing the approved price.
           a.manual = { clientOid: order.clientOid }
+        } else {
+          if (
+            !(await this.confirm(
+              env + ' · 确认下单',
+              describe(order) + sized.detail + (plan?.detail || ''),
+            ))
+          )
+            return { skipped: true }
+          await checkAccount()
         }
         if (plan) {
           a.guard.arm(plan, order)

@@ -288,21 +288,25 @@ test('adjusting leverage requires confirmation and a clear account scope', async
   assert.equal(writes, 1)
 })
 
-test('manual join locks the approved quote, never retries a timeout and blocks stale quotes', async () => {
+test('manual join uses latest bid after account checks without a dialog, never retries a timeout and blocks stale quotes', async () => {
   let bid = '50001',
     stale = false
   const orders = []
-  const t = new Trading(new Map([['s', spot]]), async (_, detail) => {
-    assert.match(detail, /仅挂一次/)
-    bid = '50002'
-    return true
-  })
+  const t = new Trading(new Map([['s', perp]]), () =>
+    assert.fail('unexpected preview'),
+  )
   t.account = {
     mode: 'demo',
     rules: async () => rule,
+    guard: {
+      positions: async () => {
+        bid = '50002'
+        return [{ holdMode: 'one_way_mode', posSide: 'long' }]
+      },
+    },
     quotes: {
       price(market, side) {
-        assert.equal(market, spot)
+        assert.equal(market, perp)
         assert.equal(side, 'buy')
         if (stale) throw Error('stale')
         return bid
@@ -313,10 +317,20 @@ test('manual join locks the approved quote, never retries a timeout and blocks s
       throw Error('timeout')
     },
   }
-  const input = { ...limit, orderType: 'join', mode: 'demo', id: 's' }
+  const input = {
+    ...limit,
+    positionMode: 'one',
+    reduce: false,
+    sizeMode: 'quote',
+    qty: '10',
+    orderType: 'join',
+    mode: 'demo',
+    id: 's',
+  }
   const result = await t.run('place', input)
   assert.equal(result.error, 'timeout')
-  assert.equal(orders[0].price, '50001')
+  assert.equal(orders[0].price, '50002')
+  assert.equal(orders[0].qty, '0.0001')
   assert.equal(orders[0].timeInForce, 'post_only')
   assert.equal(orders[0].orderType, 'limit')
   assert.equal(orders[0].clientOid, result.clientOid)
