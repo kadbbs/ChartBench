@@ -201,3 +201,48 @@ test('independent JSONL streams route status, quotes and bars through the gatewa
   inputs.forEach((input) => input.end())
   assert.equal(gateway.routes.size, 0)
 })
+
+test('secondary chart subscribers share a bar group without extra quote or order book subscriptions', async () => {
+  const input = new PassThrough()
+  const engine = new Engine([
+    {
+      source: new JsonLines(input, ['1m', '5m']),
+      venue: 'TEST',
+      market: 'EQUITY',
+      products: [{ symbol: 'ABC', base: 'ABC', quote: 'USD', precision: 2 }],
+    },
+  ])
+  const gateway = new Gateway(engine)
+  const id = 'TEST:EQUITY:ABC'
+  const connect = (frame, barsOnly) => {
+    const client = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      log: [],
+      send(data) {
+        this.log.push(JSON.parse(data))
+      },
+    })
+    gateway.join(client, id, frame, { barsOnly })
+    return client
+  }
+  const main = connect('1m', false),
+    left = connect('5m', true),
+    right = connect('5m', true)
+  assert.equal(gateway.clients.size, 1)
+  const group = engine.states.get(id).groups.get('5m')
+  assert.equal(group.refs, 2)
+  input.write('{"symbol":"ABC","ts":300100,"price":42,"size":2}\n')
+  await Promise.resolve()
+  assert.deepEqual(left.log, right.log)
+  assert.equal(left.log.at(-1).patch[0].close, 42)
+  assert.equal(
+    left.log.some((d) => d.quotes || d.book),
+    false,
+  )
+  left.emit('close')
+  assert.equal(group.refs, 1)
+  right.emit('close')
+  main.emit('close')
+  input.end()
+  assert.equal(gateway.routes.size, 0)
+})

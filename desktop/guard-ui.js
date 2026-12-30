@@ -236,7 +236,7 @@ export function guardPanel(chart, invoke, context, redraw) {
     if (n === seq) $('estimate').hidden = false
   }
   $('qty').oninput = $('price').oninput = update
-  const plot = $('plot')
+  const plot = $('grid')
   let drag
   plot.addEventListener(
     'pointerdown',
@@ -245,10 +245,11 @@ export function guardPanel(chart, invoke, context, redraw) {
         context().busy ||
         !context().visible ||
         e.button !== 0 ||
-        e.target === $('draw')
+        e.target.closest('.pane-draw') ||
+        !chart.active().plot.contains(e.target)
       )
         return
-      const y = e.clientY - plot.getBoundingClientRect().top
+      const y = e.clientY - chart.active().plot.getBoundingClientRect().top
       const target = draft.find((d) => {
         const at = chart.yForPrice(d.price)
         return at != null && Math.abs(y - at) < 6
@@ -263,7 +264,9 @@ export function guardPanel(chart, invoke, context, redraw) {
   )
   plot.addEventListener('pointermove', (e) => {
     if (!drag) return
-    const price = chart.priceForY(e.clientY - plot.getBoundingClientRect().top)
+    const price = chart.priceForY(
+      e.clientY - chart.active().plot.getBoundingClientRect().top,
+    )
     if (price > 0) {
       drag.target.price = price.toFixed(context().asset.precision)
       redraw()

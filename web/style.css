@@ -40,7 +40,7 @@ header,
 nav,
 footer,
 aside,
-#tools {
+:is(#tools, .pane-tools) {
   background: var(--panel);
 }
 button {
@@ -145,7 +145,7 @@ i {
   background: #323946;
   margin: 0 8px;
 }
-#tools {
+:is(#tools, .pane-tools) {
   display: flex;
   flex-direction: column;
   padding: 9px 6px;
@@ -154,58 +154,58 @@ i {
   overflow: auto;
   color: #c8d1e1;
 }
-#tools button {
+:is(#tools, .pane-tools) button {
   min-height: 34px;
 }
-#tools svg {
+:is(#tools, .pane-tools) svg {
   width: 20px;
   height: 20px;
 }
-#tools i {
+:is(#tools, .pane-tools) i {
   width: 24px;
   height: 1px;
   margin: 4px 6px;
 }
-#plot {
+:is(#plot, .pane-plot) {
   position: relative;
   flex: 1;
   min-width: 0;
   overflow: hidden;
 }
-#chart,
-#draw {
+:is(#chart, .pane-chart),
+:is(#draw, .pane-draw) {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-#draw,
-#legend,
-#vol,
-#macd,
-#loading {
+:is(#draw, .pane-draw),
+:is(#legend, .pane-legend),
+:is(#vol, .pane-vol),
+:is(#macd, .pane-macd),
+:is(#loading, .pane-loading) {
   pointer-events: none;
   z-index: 3;
   position: absolute;
 }
-#legend,
-#vol,
-#macd {
+:is(#legend, .pane-legend),
+:is(#vol, .pane-vol),
+:is(#macd, .pane-macd) {
   top: 9px;
   left: 13px;
   font-size: 12px;
   color: #a8b3c6;
   line-height: 22px;
 }
-#legend b {
+:is(#legend, .pane-legend) b {
   font-size: 14px;
   color: #e3e9f4;
 }
-#legend span,
-#macd span {
+:is(#legend, .pane-legend) span,
+:is(#macd, .pane-macd) span {
   margin-right: 10px;
 }
-#loading {
+:is(#loading, .pane-loading) {
   top: 45%;
   width: 100%;
   text-align: center;
@@ -455,7 +455,7 @@ input[type='search'] {
   .coin svg {
     width: 39px;
   }
-  #legend {
+  :is(#legend, .pane-legend) {
     font-size: 11px;
   }
 }
@@ -484,7 +484,7 @@ input[type='search'] {
   }
 }
 @media (max-width: 660px) {
-  #tools,
+  :is(#tools, .pane-tools),
   #settings,
   #fullscreen,
   #expand,
@@ -509,20 +509,20 @@ input[type='search'] {
   #frames button {
     padding: 0 6px;
   }
-  #legend {
+  :is(#legend, .pane-legend) {
     width: 80%;
     left: 6px;
     line-height: 18px;
   }
-  #legend b {
+  :is(#legend, .pane-legend) b {
     display: none;
   }
-  #legend span,
-  #macd span {
+  :is(#legend, .pane-legend) span,
+  :is(#macd, .pane-macd) span {
     margin-right: 4px;
   }
-  #macd,
-  #vol {
+  :is(#macd, .pane-macd),
+  :is(#vol, .pane-vol) {
     left: 6px;
     font-size: 10px;
   }

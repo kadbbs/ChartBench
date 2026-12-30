@@ -18,7 +18,7 @@ import {
   Trash2,
   Type,
 } from 'lucide'
-const el = (id) => document.getElementById(id)
+
 const up = '#21c4a0',
   down = '#fa526b',
   grid = '#1f2632'
@@ -31,7 +31,8 @@ const colors = {
 }
 const clock = (t) =>
   new Date((t + 28800) * 1000).toISOString().slice(0, 16).replace('T', ' ')
-export function graph() {
+export function graph({ elements, visibilityKey, onCursor, onShapes } = {}) {
+  const el = (id) => (elements ? elements[id] : document.getElementById(id))
   const chart = createChart(el('chart'), {
     autoSize: true,
     layout: {
@@ -107,7 +108,7 @@ export function graph() {
     hover,
     rows = new Map(),
     mode = false
-  const visible = loadVisibility()
+  const visible = loadVisibility(visibilityKey)
   const group = { volume: 'vol', dif: 'macd', dea: 'macd' }
   const enabled = (k) => visible[group[k] ?? k]
   let activeAverages
@@ -150,6 +151,8 @@ export function graph() {
       ' ' +
       f(b[k]) +
       '</span>'
+    if (elements && el('legend').dataset.time !== String(b.time))
+      el('legend').dataset.time = b.time
     el('legend').innerHTML =
       '<b>' +
       symbol +
@@ -187,7 +190,22 @@ export function graph() {
         f(b.macd) +
         '</span>'
   }
+  let syncing = false
+  function followCursor(time) {
+    const b = time && rows.get(time)
+    if (b === hover) return
+    syncing = true
+    try {
+      if (b) chart.setCrosshairPosition(b.close, b.time, mode ? line : candle)
+      else chart.clearCrosshairPosition()
+      hover = b
+      text(b || head)
+    } finally {
+      syncing = false
+    }
+  }
   chart.subscribeCrosshairMove((e) => {
+    if (!syncing && e.sourceEvent) onCursor?.(e.time)
     const b = rows.get(e.time)
     if (b !== hover) {
       hover = b
@@ -195,6 +213,7 @@ export function graph() {
     }
   })
   function position() {
+    el('draw').style.height = panes[0].getHeight() + 'px'
     el('vol').style.top = panes[0].getHeight() + 6 + 'px'
     el('macd').style.top =
       panes[0].getHeight() + (visible.vol ? panes[1].getHeight() : 0) + 7 + 'px'
@@ -217,6 +236,7 @@ export function graph() {
     return point
   }
   function apply(data, full) {
+    const initial = !head
     const put = (s, convert) =>
       full
         ? s.setData(data.map(convert))
@@ -234,10 +254,11 @@ export function graph() {
     for (const [k, s] of Object.entries(series))
       if (enabled(k)) put(s, (b) => pointFor(k, b))
     if (full) {
-      reset()
+      if (initial || !elements) reset()
       requestAnimationFrame(position)
     }
     if (!hover || hover.time === head.time) text(head)
+    if (shapes.length) paint()
     if (rows.size > 1200) {
       const keep = Array.from(rows.values()).slice(-600)
       apply(keep, true)
@@ -251,10 +272,24 @@ export function graph() {
     tool = 0,
     hidden = false,
     preview
+  // Desktop drawings use UTC seconds so the same anchors survive a frame or history change.
+  let interval
+  function xCoord(anchor) {
+    if (!interval) return ts.logicalToCoordinate(anchor.x)
+    if (!head) return null
+    const nearest = Math.floor(anchor.x / interval) * interval
+    const base = ts.timeToIndex(nearest)
+    const index =
+      base == null
+        ? rows.size - 1 + (anchor.x - head.time) / interval
+        : base + (anchor.x - nearest) / interval
+    return ts.logicalToCoordinate(index)
+  }
   function point(e) {
+    const x = ts.coordinateToLogical(e.offsetX)
     return {
-      x: ts.coordinateToLogical(e.offsetX),
-      y: candle.coordinateToPrice(e.offsetY),
+      x: interval ? head.time + (x - rows.size + 1) * interval : x,
+      y: (mode ? line : candle).coordinateToPrice(e.offsetY),
     }
   }
   function paint() {
@@ -265,10 +300,10 @@ export function graph() {
     svg.innerHTML = [...shapes, preview]
       .filter(Boolean)
       .map(({ a, b, k, label }) => {
-        const x = ts.logicalToCoordinate(a.x),
-          y = candle.priceToCoordinate(a.y),
-          u = ts.logicalToCoordinate(b.x),
-          v = candle.priceToCoordinate(b.y)
+        const x = xCoord(a),
+          y = (mode ? line : candle).priceToCoordinate(a.y),
+          u = xCoord(b),
+          v = (mode ? line : candle).priceToCoordinate(b.y)
         if ([x, y, u, v].includes(null)) return ''
         const style = 'stroke="#6298ff" stroke-width="1.6"'
         if (k === 5)
@@ -278,7 +313,7 @@ export function graph() {
             '" y="' +
             y +
             '" fill="#8cb6ff" font-size="16">' +
-            label +
+            String(label).replace(/[<>&]/g, '') +
             '</text>'
           )
         if (k === 3)
@@ -366,6 +401,7 @@ export function graph() {
       if (i === 6) shapes.pop()
       if (i === 7) hidden = !hidden
       if (i === 8) shapes = []
+      if (i === 6 || i === 8) onShapes?.(shapes)
       if (i < 6) hidden = false
       select(i < 6 ? i : 0)
     }
@@ -379,6 +415,7 @@ export function graph() {
     }
     const label = tool === 5 ? prompt('输入标注')?.replace(/[<>&]/g, '') : null
     if (tool !== 5 || label) shapes.push({ a: start || b, b, k: tool, label })
+    onShapes?.(shapes)
     select(0)
   }
   svg.onpointermove = (e) => {
@@ -428,6 +465,18 @@ export function graph() {
   setVisibility(visible)
   return {
     levels,
+    visibilityKey,
+    followCursor,
+    get isLine() {
+      return mode
+    },
+    setShapes(items) {
+      shapes = items.slice()
+      paint()
+    },
+    cancelTool() {
+      select(0)
+    },
     yForPrice: (price) => (mode ? line : candle).priceToCoordinate(+price),
     canMarkPrice: (x) => !tool && head && x >= 0 && x < ts.width(),
     priceForY: (y) =>
@@ -437,7 +486,8 @@ export function graph() {
     apply,
     reset,
     visible,
-    change(s, t, p) {
+    change(s, t, p, seconds) {
+      interval = seconds
       symbol = s
       frame = t
       precision = p

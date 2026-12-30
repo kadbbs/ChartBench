@@ -81,20 +81,25 @@ export class Gateway {
       if (!route.size) this.routes.delete(key)
     }
   }
-  join(ws, id, frame) {
+  join(ws, id, frame, { barsOnly = false, details = true } = {}) {
     const e = this.engine,
       m = e.instruments.get(id)
     if (!m?.frames.includes(frame)) return ws.close(1008)
     e.activate(m.feed)
-    this.clients.add(ws)
-    const detachStatus = this.attach(ws, m.feed)
+    if (!barsOnly) this.clients.add(ws)
+    const detachStatus = barsOnly ? null : this.attach(ws, m.feed)
     const detachBars = this.attach(ws, id + ':' + frame)
     const release = e.retain(id, frame)
     const route = this.routes.get(id + ':' + frame)
     const online = e.isOnline(m.feed)
-    ws.send(
-      JSON.stringify({ quotes: e.quotes(), online, notice: e.notice(m.feed) }),
-    )
+    if (!barsOnly)
+      ws.send(
+        JSON.stringify({
+          quotes: e.quotes(),
+          online,
+          notice: e.notice(m.feed),
+        }),
+      )
     if (!route.snapshot) {
       const bars = e.snapshot(id, frame)
       if (bars.length) route.snapshot = JSON.stringify({ bars })
@@ -114,13 +119,13 @@ export class Gateway {
       }
       ws.send(JSON.stringify(e.detail(id, kind)))
     }
-    select(channels[0])
+    if (!barsOnly && details) select(channels[0])
     ws.on('message', (buf) =>
       select(buf.toString() === 'trades' ? 'trade' : buf.toString()),
     )
     ws.on('close', () => {
       this.clients.delete(ws)
-      detachStatus()
+      detachStatus?.()
       detachBars()
       release()
       leave?.()

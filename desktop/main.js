@@ -1,3 +1,4 @@
+import { windowLayout } from './windows.js'
 import { CredentialStore } from './credentials.js'
 import { watchBest } from './streams.js'
 import { app, BrowserWindow, ipcMain, dialog, session } from 'electron'
@@ -28,7 +29,23 @@ for (const config of sources().filter((s) => s.venue === 'BITGET')) {
 }
 
 const page = pathToFileURL(path.join(__dirname, 'index.html')).href
-let window, connection, task, credentials
+let window, task, credentials, layouts
+const streamsByWindow = new Map()
+const monitors = new Map()
+function detach(sender) {
+  const old = streamsByWindow.get(sender)
+  streamsByWindow.delete(sender)
+  for (const stream of old || []) stream.emit('close')
+}
+function verifyMarket(e) {
+  const slot = monitors.get(e.sender)
+  if (!slot) return verify(e)
+  if (
+    e.senderFrame !== e.sender.mainFrame ||
+    e.senderFrame.url !== page + '?monitor=' + slot
+  )
+    throw Error('无效窗口')
+}
 function verify(event) {
   if (
     !window ||
@@ -40,8 +57,7 @@ function verify(event) {
 }
 function closeSession() {
   task?.stop('窗口关闭')
-  connection?.emit('close')
-  connection = null
+  if (window && !window.isDestroyed()) detach(window.webContents)
   trading.account?.quotes?.close()
   trading.account?.guard?.close()
   trading.account = null
@@ -65,27 +81,60 @@ const trading = new Trading(markets, async (message, detail) => {
   return result.response === 1
 })
 ipcMain.handle('instruments', (e) => {
-  verify(e)
+  verifyMarket(e)
   return [...instruments.values()]
 })
-ipcMain.handle('market', (e, id, frame, revision) => {
-  verify(e)
+ipcMain.handle('market', (e, id, frames, revision) => {
+  verifyMarket(e)
+  const instrument = instruments.get(id)
   if (
-    !instruments.get(id)?.frames.includes(frame) ||
+    !Array.isArray(frames) ||
+    !frames.length ||
+    frames.length > 4 ||
+    frames.some((f) => !instrument?.frames.includes(f)) ||
     !Number.isSafeInteger(revision)
   )
     throw Error('品种或周期无效')
-  connection?.emit('close')
-  const stream = (connection = Object.assign(new EventEmitter(), {
-    readyState: 1,
-    bufferedAmount: 0,
-    send(payload) {
-      if (connection === stream && !e.sender.isDestroyed())
-        e.sender.send('prices', revision, payload)
-    },
-  }))
-  gateways.get(id).join(stream, id, frame)
+  const previous = streamsByWindow.get(e.sender)
+  const streams = []
+  streamsByWindow.set(e.sender, streams)
+  for (const frame of new Set(frames)) {
+    const stream = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      bufferedAmount: 0,
+      send(payload) {
+        if (
+          streamsByWindow.get(e.sender) === streams &&
+          !e.sender.isDestroyed()
+        )
+          e.sender.send('prices', revision, frame, payload)
+      },
+    })
+    streams.push(stream)
+    gateways.get(id).join(stream, id, frame, {
+      barsOnly: streams.length > 1,
+      details: !monitors.has(e.sender),
+    })
+  }
+  for (const old of previous || []) old.emit('close')
 })
+ipcMain.handle('monitor', (e) => {
+  verify(e)
+  let slot = 1
+  while ([...monitors.values()].includes(slot)) slot++
+  openViewer(slot)
+})
+function openViewer(slot) {
+  const viewer = makeWindow(slot)
+  const sender = viewer.webContents
+  monitors.set(sender, slot)
+  viewer.on('closed', () => {
+    detach(sender)
+    monitors.delete(sender)
+  })
+  sender.on('render-process-gone', () => detach(sender))
+  viewer.loadURL(page + '?monitor=' + slot)
+}
 ipcMain.handle('trade', async (e, action, data) => {
   verify(e)
   try {
@@ -228,16 +277,14 @@ ipcMain.handle('trade', async (e, action, data) => {
   }
 })
 
-app.whenReady().then(() => {
-  credentials = new CredentialStore(app.getPath('userData'))
-  session.defaultSession.setPermissionRequestHandler(
-    (_wc, _permission, callback) => callback(false),
-  )
-  window = new BrowserWindow({
-    width: 1500,
-    height: 960,
-    minWidth: 1100,
-    minHeight: 750,
+function makeWindow(slot) {
+  const observer = slot > 0
+  const win = new BrowserWindow({
+    width: observer ? 1200 : 1500,
+    height: observer ? 800 : 960,
+    minWidth: observer ? 820 : 1100,
+    minHeight: observer ? 540 : 750,
+    ...layouts.bounds(slot),
     backgroundColor: '#10141c',
     title: 'Pulse · Bitget',
     autoHideMenuBar: true,
@@ -250,30 +297,43 @@ app.whenReady().then(() => {
       spellcheck: false,
     },
   })
-  window.setMenu(null)
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event) => event.preventDefault())
-  window.webContents.on('will-attach-webview', (event) =>
-    event.preventDefault(),
-  )
-  window.webContents.on('before-input-event', (event, key) => {
+  layouts.register(slot, win)
+  win.setMenu(null)
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  win.webContents.on('before-input-event', (event, key) => {
     if (
       key.key === 'F5' ||
       ((key.control || key.meta) && key.key.toLowerCase() === 'r')
     )
       event.preventDefault()
   })
+  return win
+}
+app.whenReady().then(() => {
+  credentials = new CredentialStore(app.getPath('userData'))
+  session.defaultSession.setPermissionRequestHandler(
+    (_wc, _permission, callback) => callback(false),
+  )
+  layouts = windowLayout(app.getPath('userData'))
+  window = makeWindow(0)
+  const sender = window.webContents
   window.webContents.on('render-process-gone', closeSession)
   window.on('close', (event) => {
     if (task) {
       event.preventDefault()
       task.stop('窗口请求关闭，已停止追单，请核对后再退出')
-    }
+    } else layouts.save()
   })
   window.on('closed', () => {
+    detach(sender)
     closeSession()
     window = null
+    for (const contents of monitors.keys())
+      BrowserWindow.fromWebContents(contents)?.destroy()
   })
   window.loadURL(page)
+  for (const slot of layouts.slots) openViewer(slot)
 })
 app.on('window-all-closed', () => app.quit())

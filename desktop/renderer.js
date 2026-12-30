@@ -1,9 +1,24 @@
 import { indicatorPanel } from '../web/indicators.js'
 import { guardPanel } from './guard-ui.js'
-import { graph } from '../web/chart.js'
+import { workspace, observer } from './workspace.js'
 const $ = (id) => document.getElementById(id)
 const api = window.pulse
-const chart = graph()
+document.body.classList.toggle('observer', observer)
+if (observer) document.title = 'Pulse · 只读观察窗口'
+const chart = workspace({
+  locked: () => busy || !!marked,
+  focus(f) {
+    frame = f
+    if (!observer) panel.update()
+  },
+  subscribe(frames) {
+    api
+      .select(asset.id, frames, ++revision)
+      .catch(() => message('行情连接失败', true))
+  },
+})
+$('monitor').onclick = () => api.monitor()
+
 let orderType = 'limit',
   watch = 0,
   subscription,
@@ -41,7 +56,19 @@ const panel = guardPanel(
   }),
   redrawLevels,
 )
+// Observation windows receive only rendered line data, never account or order identifiers.
+const overlays = new BroadcastChannel('pulse.display.lines')
+let published = []
+function shareLevels() {
+  if (asset) overlays.postMessage({ id: asset.id, lines: published })
+}
+overlays.onmessage = ({ data }) => {
+  if (observer) {
+    if (asset) chart.levels(data.id === asset.id ? data.lines : [])
+  } else if (data.request) shareLevels()
+}
 function redrawLevels() {
+  if (observer) return
   const rows = marked ? [...current] : [...current, ...panel.lines()]
   if (
     chasing &&
@@ -58,6 +85,16 @@ function redrawLevels() {
       color: '#87b4ff',
     })
   chart.levels(levels)
+  const next = (visible ? current : []).map(({ title, price, color }, i) => ({
+    key: 'shared' + i,
+    title,
+    price,
+    color,
+  }))
+  if (JSON.stringify(next) !== JSON.stringify(published)) {
+    published = next
+    shareLevels()
+  }
 }
 $('lines').onclick = () => {
   visible = !visible
@@ -68,7 +105,7 @@ function warn(text) {
   $('privateWarning').textContent = text
   $('privateWarning').hidden = !text
 }
-api.account((data) => {
+api.account?.((data) => {
   if (!mode) return
   if (data.watch === watch && orderType === 'join') {
     const key = side === 'buy' ? 'bid' : 'ask'
@@ -179,8 +216,6 @@ function renderDetails(positions = [], strategies = []) {
   redrawLevels()
 }
 
-const rawBars = new Map()
-let snapshot = false
 const message = (text, error = false) => {
   $('message').textContent = text
   $('message').classList.toggle('error', error)
@@ -260,7 +295,7 @@ $('policyForm').onsubmit = (e) => {
   showPolicy()
   $('policyDialog').close()
 }
-api.progress((d) => {
+api.progress?.((d) => {
   chasing =
     !d.done && +d.price > 0
       ? {
@@ -298,8 +333,9 @@ $('stop').onclick = () =>
   invoke('stop').catch((err) => message(err.message, true))
 
 function setState() {
-  $('environment').textContent =
-    mode === 'live'
+  $('environment').textContent = observer
+    ? '只读观察窗口'
+    : mode === 'live'
       ? '实盘 · 真实资金'
       : mode
         ? '模拟盘 · 已连接'
@@ -313,6 +349,7 @@ function setState() {
     'policy',
     'keys',
     'symbol',
+    'layout',
     'venue',
     'connect',
     'dismiss',
@@ -570,11 +607,13 @@ function markIntent(id) {
   $('markSend').classList.toggle('red', direction === 'sell')
   markState()
 }
-$('plot').addEventListener('contextmenu', (e) => {
+$('grid').addEventListener('contextmenu', (e) => {
   e.preventDefault()
-  if (busy || !asset || marked || !live) return
-  const rect = $('plot').getBoundingClientRect()
-  if (!chart.canMarkPrice(e.clientX - rect.left)) return
+  if (observer || busy || !asset || marked || !live) return
+  const pane = chart.active()
+  if (!pane.plot.contains(e.target)) return
+  const rect = pane.plot.getBoundingClientRect()
+  if (!pane.chart.canMarkPrice(e.clientX - rect.left)) return
   const value = chart.priceForY(e.clientY - rect.top)
   if (!(value > 0)) return
   const price = value.toFixed(asset.precision)
@@ -658,11 +697,6 @@ for (let i = 0; i < 10; i++) {
 }
 function draw() {
   scheduled = false
-  if (rawBars.size) {
-    chart.apply([...rawBars.values()], snapshot)
-    rawBars.clear()
-    snapshot = false
-  }
   if (quote) {
     const q = quote
     $('last').textContent = px(q.price)
@@ -691,25 +725,17 @@ function draw() {
     depth = null
   }
 }
-api.listen((rev, payload) => {
+api.listen((rev, period, payload) => {
   if (rev !== revision) return
   const d = JSON.parse(payload)
   if (d.online !== undefined) {
     live = d.online
     setState()
   }
-  if (d.error) {
-    $('loading').textContent = d.error
-    $('loading').hidden = false
-  }
+  chart.receive(period, d)
   if (d.quotes?.[asset.id]) quote = d.quotes[asset.id]
   if (d.book) depth = d.book
-  if (d.bars) {
-    rawBars.clear()
-    snapshot = true
-  }
-  for (const b of d.bars || d.patch || []) rawBars.set(b.time, b)
-  if (!scheduled && (quote || depth || rawBars.size)) {
+  if (!scheduled && (quote || depth)) {
     scheduled = true
     requestAnimationFrame(draw)
   }
@@ -727,22 +753,21 @@ function choose() {
     $('baseQty').textContent = '数量 (' + asset.base + ')'
     for (const id of ['last', 'low', 'high', 'pct']) $(id).textContent = '—'
     $('funding').textContent = ''
-    updateTicket()
-    renderOrders([])
-    if (mode) refresh()
+    if (observer) {
+      chart.levels([])
+      overlays.postMessage({ request: true })
+    } else {
+      updateTicket()
+      renderOrders([])
+      if (mode) refresh()
+    }
   }
   live = false
   quote = null
   depth = { asks: [], bids: [] }
-  rawBars.clear()
-  snapshot = false
   draw()
   setState()
-  for (const b of $('frames').children)
-    b.classList.toggle('active', b.value === frame)
-  chart.change(asset.symbol, frame, asset.precision)
-  panel.update()
-  api.select(id, frame, ++revision).catch(() => message('行情连接失败', true))
+  chart.sync(asset)
 }
 function renderOrders(rows) {
   current = rows
@@ -1047,11 +1072,8 @@ for (const [id, [direction, close]] of Object.entries(intents))
     updateTicket()
   }
 $('symbol').onchange = $('venue').onchange = choose
-$('kind').onclick = () =>
-  ($('kind').textContent = chart.switchKind() ? '切换 K 线' : '切换折线')
-$('reset').onclick = chart.reset
 $('ind').onclick = () => {
-  indicatorPanel($('indBody'), chart)
+  indicatorPanel($('indBody'), chart.active().chart)
   $('indDialog').showModal()
 }
 $('indClose').onclick = () => $('indDialog').close()
@@ -1067,11 +1089,13 @@ async function start() {
     b.value = f
     b.textContent =
       f === '1Dutc' ? '日线' : f.replace('m', '分').replace('H', '小时')
-    b.onclick = () => {
-      frame = f
-      choose()
-    }
+    b.onclick = () => chart.setFrame(f)
     $('frames').append(b)
+  }
+  const restored = instruments.find((item) => item.id === chart.initialId)
+  if (restored) {
+    $('symbol').value = restored.symbol
+    $('venue').value = restored.id.split(':')[1]
   }
   choose()
 }

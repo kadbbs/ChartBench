@@ -7,10 +7,10 @@ const indicators = {
 }
 const storageKey = 'chart.visibility.v1'
 
-export function loadVisibility() {
+export function loadVisibility(key = storageKey) {
   let saved
   try {
-    saved = JSON.parse(localStorage.getItem(storageKey))
+    saved = JSON.parse(localStorage.getItem(key))
   } catch {}
   return Object.fromEntries(
     [...Object.keys(indicators), 'grid'].map((key) => [
@@ -36,7 +36,10 @@ export function indicatorPanel(container, chart, settings = false) {
     chart.setVisibility(changes)
     sync()
     try {
-      localStorage.setItem(storageKey, JSON.stringify(chart.visible))
+      localStorage.setItem(
+        chart.visibilityKey || storageKey,
+        JSON.stringify(chart.visible),
+      )
     } catch {}
   }
   all.onclick = () => {

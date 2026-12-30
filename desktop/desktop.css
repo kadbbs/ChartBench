@@ -219,7 +219,7 @@ dialog {
 #credentials input:not([type='checkbox']) {
   width: 100%;
 }
-#tools [title='文字'] {
+.pane-tools [title='文字'] {
   display: none;
 }
 @media (max-height: 830px) {
@@ -492,16 +492,6 @@ dialog {
 #ticket {
   padding-top: 6px;
 }
-@media (max-width: 1300px) {
-  nav {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 4px 10px;
-  }
-  #funding {
-    margin-left: auto;
-  }
-}
 #markHint {
   color: var(--muted);
   font-size: 11px;
@@ -582,4 +572,141 @@ dialog {
   justify-content: flex-start;
   gap: 7px;
   height: 26px;
+}
+#layout {
+  padding: 5px 4px;
+  font-size: 12px;
+  color: #b3ceff;
+}
+#monitor {
+  color: #95bdff;
+}
+#grid {
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 2px;
+  background: #323c4e;
+}
+#toolRail {
+  display: flex;
+  min-height: 0;
+}
+#grid[data-layout='pair'],
+#grid[data-layout='quad'] {
+  grid-template-columns: var(--split-x) minmax(0, 1fr);
+}
+#grid[data-layout='stack'],
+#grid[data-layout='quad'],
+#grid[data-layout='three'] {
+  grid-template-rows: var(--split-y) minmax(0, 1fr);
+}
+#grid[data-layout='three'] {
+  grid-template-columns: var(--split-x) minmax(0, 1fr);
+}
+#grid[data-layout='three'] .pane-plot:first-child {
+  grid-row: span 2;
+}
+.pane-plot {
+  background: var(--base);
+  container-type: inline-size;
+  min-height: 0;
+}
+#grid:not([data-layout='one']) .focused:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px #548ffc;
+}
+#grid:not([data-layout='one']) .pane-legend {
+  top: 3px;
+  left: 8px;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+#grid:not([data-layout='one']) .pane-legend b {
+  font-size: 12px;
+}
+#grid:not([data-layout='one']) .pane-legend span {
+  margin-right: 6px;
+}
+#grid:not([data-layout='one']) .pane-vol,
+#grid:not([data-layout='one']) .pane-macd {
+  font-size: 10px;
+  line-height: 12px;
+  left: 8px;
+  white-space: nowrap;
+}
+@container (max-width:600px) {
+  #grid .pane-legend {
+    font-size: 0 !important;
+  }
+  #grid .pane-legend span {
+    font-size: 10px;
+  }
+  #grid .pane-legend span:nth-of-type(-n + 5) {
+    display: none;
+  }
+}
+@container (max-width:405px) {
+  #grid .pane-macd span:nth-child(-n + 2) {
+    display: none;
+  }
+}
+.observer aside,
+.observer .orders,
+.observer #keys,
+.observer #monitor {
+  display: none;
+}
+.observer #environment {
+  color: #9be5d0;
+  background: #193831;
+}
+nav {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 46px;
+  padding: 5px 8px;
+  gap: 2px;
+}
+#funding {
+  margin-left: auto;
+}
+nav button {
+  padding: 0 6px;
+}
+#grid .divider {
+  position: absolute;
+  z-index: 8;
+  display: none;
+  touch-action: none;
+}
+#grid .divider:hover,
+#grid .divider:active {
+  background: #549cff80;
+}
+#grid:is([data-layout='pair'], [data-layout='three'], [data-layout='quad'])
+  .divider.x {
+  display: block;
+  inset: 0 auto 0 calc(var(--split-x) - 2px);
+  width: 6px;
+  cursor: col-resize;
+}
+#grid:is([data-layout='stack'], [data-layout='three'], [data-layout='quad'])
+  .divider.y {
+  display: block;
+  inset: calc(var(--split-y) - 2px) 0 auto 0;
+  height: 6px;
+  cursor: row-resize;
+}
+#grid[data-layout='three'] .divider.y {
+  left: var(--split-x);
 }

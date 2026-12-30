@@ -35,22 +35,38 @@
     <main>
       <section>
         <nav>
+          <select
+            id="layout"
+            aria-label="图表布局"
+            title="图表布局 · 双击图表可放大或还原"
+          >
+            <option value="one">单图</option>
+            <option value="pair">左右双图</option>
+            <option value="stack">上下双图</option>
+            <option value="three">一主两副</option>
+            <option value="quad">四图</option>
+          </select>
           <div id="frames"></div>
           <i></i><button id="kind">切换折线</button
           ><button id="ind">技术指标</button
           ><button id="reset">重置视图</button>
           <div class="grow"></div>
           <span id="funding"></span>
+          <button id="monitor" title="新建只读观察窗口，可移至其他屏幕">
+            ＋ 副屏
+          </button>
         </nav>
         <div class="workspace">
-          <div id="tools"></div>
-          <div id="plot">
-            <div id="chart"></div>
-            <svg id="draw"></svg>
-            <div id="legend"></div>
-            <div id="vol"></div>
-            <div id="macd"></div>
-            <div id="loading">正在连接 Bitget…</div>
+          <div id="toolRail"><div id="tools"></div></div>
+          <div id="grid">
+            <div id="plot">
+              <div id="chart"></div>
+              <svg id="draw"></svg>
+              <div id="legend"></div>
+              <div id="vol"></div>
+              <div id="macd"></div>
+              <div id="loading">正在连接 Bitget…</div>
+            </div>
           </div>
         </div>
         <div class="orders">

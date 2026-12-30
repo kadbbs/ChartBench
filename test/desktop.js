@@ -1,6 +1,7 @@
+import { checkWorkspace } from './workspace.js'
 import { _electron as electron } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const profile = await mkdtemp(join(tmpdir(), 'pulse-test-'))
@@ -31,6 +32,7 @@ try {
     () => document.querySelector('#depth button').value !== '',
   )
   await page.screenshot({ path: '/tmp/pulse-desktop.png' })
+  await checkWorkspace(app, page, errors)
   await page.click('#ind')
   await page.uncheck('#indBody input[name=ma25]')
   assert.doesNotMatch(await page.innerText('#legend'), /MA25/)
@@ -212,7 +214,12 @@ try {
   await app.evaluate(() => {
     globalThis.mockPositions = []
   })
-  await markAt(100)
+  await page.selectOption('#layout', 'pair')
+  await page.waitForSelector('[data-index="1"] .pane-legend b')
+  await page
+    .locator('[data-index="1"]')
+    .click({ button: 'right', position: { x: 130, y: 90 } })
+  assert.equal(await page.locator('.focused').getAttribute('data-frame'), '15m')
   await page.click('#markChoices [value=sell]')
   await page.fill('#markQty', '0.002')
   await page.click('#markSend')
@@ -222,6 +229,8 @@ try {
   assert.equal(short.side, 'sell')
   assert.equal(short.reduceOnly, 'no')
   assert.equal(short.qty, '0.002')
+  assert.equal(short.symbol, 'BTCUSDT')
+  await page.selectOption('#layout', 'one')
   await page.click('.order button')
   await page.waitForSelector('.order', { state: 'detached' })
   await page.click('#buy')
@@ -360,14 +369,42 @@ try {
   assert.deepEqual(errors, [])
   await page.selectOption('#sizeMode', 'quote')
   assert.equal(await page.inputValue('#qty'), '1234')
+  await page.selectOption('#layout', 'quad')
+  await page.click('#frames button[value="4H"]')
+  const viewing = app.waitForEvent('window')
+  await page.click('#monitor')
+  const other = await viewing
+  await other.waitForSelector('#symbol option', { state: 'attached' })
+  await other.selectOption('#layout', 'pair')
+  assert.equal(await other.inputValue('#symbol'), 'ETHUSDT')
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((win) => !win.webContents.getURL().includes('?monitor='))
+      .close(),
+  )
 } finally {
   await app.close()
 }
 
+const windows = JSON.parse(
+  await readFile(join(profile, 'windows-v1.json'), 'utf8'),
+)
+assert.ok(windows[1], 'open observation window should be saved on exit')
 const reopened = await launch()
 try {
-  const page = await reopened.firstWindow()
+  await reopened.firstWindow()
+  if (reopened.windows().length < 2)
+    await reopened.waitForEvent('window', { timeout: 12000 })
+  await Promise.all(reopened.windows().map((p) => p.waitForSelector('#layout')))
+  const viewer = reopened.windows().find((p) => p.url().includes('?monitor='))
+  await viewer.waitForSelector('#grid[data-layout="pair"]')
+  assert.equal(await viewer.inputValue('#symbol'), 'ETHUSDT')
+  const page = reopened.windows().find((p) => !p.url().includes('?monitor='))
+  await viewer.close()
   await reopened.evaluate(mockBitget)
+  await page.waitForSelector('#grid[data-layout="quad"]')
+  assert.equal(await page.locator('.focused').getAttribute('data-frame'), '4H')
+  assert.equal(await page.inputValue('#venue'), 'PERP')
   await page.waitForSelector('#symbol option', { state: 'attached' })
   await page.selectOption('#venue', 'PERP')
   assert.equal(await page.inputValue('#sizeMode'), 'quote')
