@@ -409,6 +409,14 @@ export class Protection {
   }
   event(row, topic = 'order') {
     if (this.closed) return
+    const manual = this.account.manual
+    if (topic === 'order' && manual && manual.clientOid === row.clientOid) {
+      const status = row.orderStatus ?? row.status
+      if (status && status !== 'new' && !terminal(manual.status)) {
+        manual.status = status
+        this.notify({ manual: { ...manual } })
+      }
+    }
     this.refresh()
     // Position pushes can omit category. BTCUSDT and ETHUSDT here are USDT perpetual positions.
     if (

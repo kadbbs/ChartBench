@@ -1,3 +1,4 @@
+import { watchBest } from './streams.js'
 import { app, BrowserWindow, ipcMain, dialog, session } from 'electron'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -40,6 +41,7 @@ function closeSession() {
   task?.stop('窗口关闭')
   connection?.emit('close')
   connection = null
+  trading.account?.quotes?.close()
   trading.account?.guard?.close()
   trading.account = null
 }
@@ -86,6 +88,19 @@ ipcMain.handle('market', (e, id, frame, revision) => {
 ipcMain.handle('trade', async (e, action, data) => {
   verify(e)
   try {
+    if (action === 'watchBest') {
+      const a = trading.account,
+        market = markets.get(data.id)
+      if (!a || a.mode !== data.mode || !market) throw Error('交易会话已结束')
+      a.quotes?.close()
+      a.quotes = data.enabled
+        ? watchBest(a, market, (book) => {
+            if (a === trading.account && !e.sender.isDestroyed())
+              e.sender.send('account', { book, watch: data.watch })
+          })
+        : null
+      return {}
+    }
     if (action === 'stop') {
       task?.stop()
       return {}

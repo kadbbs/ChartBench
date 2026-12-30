@@ -80,30 +80,36 @@
         </div>
         <div id="depth"></div>
         <div class="heading">
-          <b>下单</b>
+          <b id="orderScope"></b>
           <div class="grow"></div>
-          <span id="orderScope"></span>
+          <select aria-label="持仓模式" hidden id="position">
+            <option value="hedge">双向持仓</option>
+            <option selected value="one">单向持仓</option>
+          </select>
         </div>
         <form id="ticket">
           <div class="choice">
-            <select aria-label="订单类型" id="type">
-              <option value="limit">限价委托 · GTC</option>
-              <option value="post">限价 · Post Only</option>
-              <option id="chaseOption" value="chase" disabled>智能追单</option>
-              <option value="market">市价委托</option>
-            </select>
-            <select aria-label="持仓模式" hidden id="position">
-              <option value="hedge">双向持仓</option>
-              <option selected value="one">单向持仓</option>
-            </select>
+            <button type="button" id="buy" class="chosen">买入</button>
+            <button type="button" id="sell">卖出</button>
+            <div id="closing" hidden>
+              <button type="button" id="closeLong">平多</button>
+              <button type="button" id="closeShort">平空</button>
+            </div>
           </div>
-          <div class="choice">
-            <button type="button" id="buy" class="chosen">买入</button
-            ><button type="button" id="sell">卖出</button>
+          <div id="types" role="group" aria-label="订单类型">
+            <button type="button" value="limit">限价</button>
+            <button type="button" value="join">同向一价</button>
+            <button type="button" value="post" title="指定限价 Post Only">
+              只挂单
+            </button>
+            <button type="button" value="market">市价</button>
+            <button type="button" value="chase" id="chaseOption">
+              自动追单
+            </button>
           </div>
-          <div class="choice" id="closing" hidden>
-            <button type="button" id="closeLong">平多</button>
-            <button type="button" id="closeShort">平空</button>
+          <div id="bestRow" hidden>
+            <span id="bestSide"></span><b id="bestPrice"></b
+            ><small>Post Only · 仅一次</small>
           </div>
           <button type="button" id="policy" hidden></button>
           <label hidden id="activationRow"
@@ -151,13 +157,16 @@
           <small id="estimate" hidden></small>
           <button id="submit" type="submit" disabled>预览买入</button>
           <div id="message" role="status">请先连接 Bitget 统一账户 API。</div>
-          <div id="lookupRow" hidden>
-            <input
-              id="clientOid"
-              aria-label="客户订单号"
-              placeholder="输入客户订单号"
-            /><button id="lookup" type="button">查单</button>
-          </div>
+          <details id="lookupRow" hidden>
+            <summary>按客户订单号查单</summary>
+            <div>
+              <input
+                id="clientOid"
+                aria-label="客户订单号"
+                placeholder="输入客户订单号"
+              /><button id="lookup" type="button">查单</button>
+            </div>
+          </details>
         </form>
       </aside>
     </main>

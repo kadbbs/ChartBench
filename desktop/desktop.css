@@ -113,14 +113,12 @@ form {
   gap: 12px;
 }
 .choice,
-#lookupRow {
+#lookupRow > div {
   display: flex;
   gap: 8px;
 }
-.choice > * {
-  flex: 1;
-}
 .choice button {
+  flex: 1;
   background: #232c3a;
   font-size: 14px;
   font-weight: 600;
@@ -393,7 +391,7 @@ dialog {
   color: #ff8294;
 }
 #closing {
-  margin-top: -4px;
+  display: contents;
 }
 #sizing,
 #leverageRow {
@@ -428,4 +426,69 @@ dialog {
 }
 #ticket {
   grid-template-columns: minmax(0, 1fr);
+}
+#position,
+#types button,
+#ticket #protect {
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+#position {
+  padding: 2px 6px;
+  height: 28px;
+}
+#types,
+#bestRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#types {
+  border-bottom: 1px solid var(--line);
+}
+#types button {
+  padding: 0 3px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+#types button[aria-pressed='true'] {
+  color: #90baff;
+  border-color: #609aff;
+}
+#types button:hover,
+#ticket #protect:hover,
+#lookupRow summary:hover {
+  color: white;
+}
+#bestRow {
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #10141c;
+  gap: 8px;
+}
+#bestPrice {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+}
+#bestRow small,
+#lookupRow summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+#ticket #protect {
+  text-align: left;
+  padding: 2px 0;
+  color: #99bcff;
+}
+#lookupRow summary {
+  cursor: pointer;
+}
+#lookupRow > div {
+  margin-top: 8px;
+}
+#ticket {
+  padding-top: 6px;
 }

@@ -87,8 +87,13 @@ export function streams(account, symbol, task, Socket = WebSocket) {
   }, 15000)
   try {
     if (symbol)
-      connect('public', { instType: 'usdt-futures', topic: 'books1', symbol })
-    connect('private', { instType: 'UTA', topic: 'order' })
+      connect('public', {
+        instType: task.category?.toLowerCase() || 'usdt-futures',
+        topic: 'books1',
+        symbol,
+      })
+    if (!task.publicOnly)
+      connect('private', { instType: 'UTA', topic: 'order' })
   } catch {
     fail()
   }
@@ -96,5 +101,57 @@ export function streams(account, symbol, task, Socket = WebSocket) {
     closed = true
     clearInterval(heartbeat)
     for (const ws of sockets) ws.close()
+  }
+}
+
+// Only the quote subscription may reconnect. It has no access to order submission.
+export function watchBest(account, market, publish, Socket = WebSocket) {
+  let book, close, expiry, retry
+  function clear() {
+    clearTimeout(expiry)
+    if (book) publish(null)
+    book = null
+  }
+  function start() {
+    close = streams(
+      account,
+      market.symbol,
+      {
+        publicOnly: true,
+        category: market.category,
+        book(bid, ask, ts) {
+          const age = Date.now() - ts
+          if (!(Math.abs(age) < 4000 && +bid > 0 && +ask > +bid)) return clear()
+          const changed = bid !== book?.bid || ask !== book?.ask
+          book = { bid, ask, ts }
+          clearTimeout(expiry)
+          expiry = setTimeout(clear, 4000 - Math.max(0, age))
+          if (changed) publish({ bid, ask })
+        },
+        stop() {
+          clear()
+          clearTimeout(retry)
+          retry = setTimeout(() => {
+            close()
+            start()
+          }, 2500)
+        },
+      },
+      Socket,
+    )
+  }
+  start()
+  return {
+    price(target, side) {
+      if (market !== target || !book || Math.abs(Date.now() - book.ts) >= 4000)
+        throw Error('同向一价行情不可用，请等待盘口更新')
+      return side === 'buy' ? book.bid : book.ask
+    },
+    close() {
+      clearTimeout(retry)
+      clearTimeout(expiry)
+      book = null
+      close()
+    },
   }
 }

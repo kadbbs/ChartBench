@@ -412,6 +412,7 @@ export class Trading {
     this.busy = true
     try {
       if (action === 'disconnect') {
+        this.account?.quotes?.close()
         this.account?.guard?.close()
         this.account = null
         return
@@ -421,6 +422,7 @@ export class Trading {
       if (action === 'connect') {
         const next = this.create(data.keys)
         const orders = await next.pending(market)
+        this.account?.quotes?.close()
         this.account?.guard?.close()
         this.account = next
         return { orders, mode: next.mode }
@@ -434,6 +436,16 @@ export class Trading {
         return changeLeverage(a, market, data, this.confirm, env)
       if (action === 'place') {
         const spec = await a.rules(market)
+        const join = data.orderType === 'join'
+        if (join) {
+          if (!a.quotes) throw Error('请等待同向一价行情')
+          data = {
+            ...data,
+            orderType: 'limit',
+            postOnly: true,
+            price: a.quotes.price(market, data.side),
+          }
+        }
         let price = data.orderType === 'limit' ? data.price : undefined
         if (data.sizeMode && data.sizeMode !== 'base' && !price) {
           const rows = await a.call(
@@ -456,15 +468,25 @@ export class Trading {
         if (
           !(await this.confirm(
             env + ' · 确认下单',
-            describe(order) + sized.detail + (plan?.detail || ''),
+            describe(order) +
+              (join
+                ? '\n同向一价 · 已锁定预览价，仅挂一次，不追价、不转市价。'
+                : '') +
+              sized.detail +
+              (plan?.detail || ''),
           ))
         )
           return { skipped: true }
         await verifyLeverage(a, market, data)
         await checkIntent(a, market, data)
         if (this.account !== a) throw Error('交易会话已结束')
+        if (plan) await a.guard.checkStart(plan)
+        if (join) {
+          if (!a.quotes) throw Error('同向一价行情已断开')
+          a.quotes.price(market, data.side) // Check freshness again without changing the approved price.
+          a.manual = { clientOid: order.clientOid }
+        }
         if (plan) {
-          await a.guard.checkStart(plan)
           a.guard.arm(plan, order)
         }
         try {
@@ -473,9 +495,22 @@ export class Trading {
             '/api/v3/trade/place-order',
             order,
           )
-          return { clientOid: order.clientOid, orderId: result?.orderId }
+          const ack = { clientOid: order.clientOid, orderId: result?.orderId }
+          if (!join) return ack
+          const snapshot = a.manual.status
+            ? null
+            : await a.lookup(order.clientOid).catch(() => null)
+          return {
+            ...ack,
+            price: order.price,
+            status: a.manual.status || snapshot?.status,
+          }
         } catch (err) {
-          return { clientOid: order.clientOid, error: err.message }
+          return {
+            clientOid: order.clientOid,
+            error: err.message,
+            ...(join ? { price: order.price, status: a.manual.status } : {}),
+          }
         }
       }
       if (action === 'cancelProtection') {

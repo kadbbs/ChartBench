@@ -3,6 +3,12 @@ import { graph } from '../web/chart.js'
 const $ = (id) => document.getElementById(id)
 const api = window.pulse
 const chart = graph()
+let orderType = 'limit',
+  watch = 0,
+  subscription,
+  best,
+  manual
+const typeButtons = document.querySelectorAll('#types button')
 let instruments,
   asset,
   frame = '1H',
@@ -21,7 +27,17 @@ let visible = true,
 const panel = guardPanel(
   chart,
   invoke,
-  () => ({ mode, asset, side, frame, busy, visible, ...sizeInput() }),
+  () => ({
+    mode,
+    asset,
+    side,
+    frame,
+    busy,
+    visible,
+    orderType,
+    bestPrice: best?.[side === 'buy' ? 'bid' : 'ask'],
+    ...sizeInput(),
+  }),
   redrawLevels,
 )
 function redrawLevels() {
@@ -45,6 +61,23 @@ function warn(text) {
 }
 api.account((data) => {
   if (!mode) return
+  if (data.watch === watch && orderType === 'join') {
+    const key = side === 'buy' ? 'bid' : 'ask'
+    const changed = best?.[key] !== data.book?.[key]
+    best = data.book
+    if (changed) {
+      renderBest()
+      if (
+        !busy &&
+        $('qty').value &&
+        (sizeMode() !== 'base' || panel.selected())
+      )
+        panel.update()
+    }
+  }
+  if (data.manual && data.manual.clientOid === manual?.clientOid) {
+    showManual({ ...manual, status: data.manual.status })
+  }
   if (data.warning) warn(data.warning)
   if (data.refresh) scheduleRefresh()
 })
@@ -60,7 +93,7 @@ function renderDetails(positions = [], strategies = []) {
     line.textContent =
       title +
       ' · 均价 ' +
-      row.avgPrice +
+      (row.avgPrice ?? '—') +
       ' · 可平 ' +
       row.available +
       ' · 浮盈亏 ' +
@@ -282,14 +315,14 @@ function setState() {
     'position',
     'closeLong',
     'closeShort',
-    'type',
     'buy',
     'sell',
   ])
     $(id).disabled = busy
+  for (const button of typeButtons) button.disabled = busy
   $('setLev').disabled = busy || !mode
   $('refresh').disabled = $('lookup').disabled = busy || !mode
-  $('submit').disabled = busy || !mode || !live
+  updateSubmit()
   $('state').textContent = live ? '实时行情' : '行情未连接'
   $('state').className = live ? 'up' : 'down'
 }
@@ -373,29 +406,81 @@ $('setLev').onclick = () =>
     )
   })
 
+function updateSubmit() {
+  $('submit').disabled =
+    busy || !mode || !live || (orderType === 'join' && !best)
+}
+function renderBest() {
+  const buy = side === 'buy'
+  $('bestSide').textContent =
+    (mode === 'demo' ? '模拟' : '') + (buy ? '买一' : '卖一')
+  $('bestPrice').textContent =
+    best?.[buy ? 'bid' : 'ask'] || (mode ? '等待盘口' : '请连接 API')
+  $('bestPrice').className = buy ? 'up' : 'down'
+  updateSubmit()
+}
+function syncBest() {
+  const enabled = orderType === 'join'
+  $('bestRow').hidden = !enabled
+  const key = enabled && mode ? mode + asset.id : null
+  if (key !== subscription) {
+    subscription = key
+    best = null
+    const token = ++watch
+    if (mode)
+      invoke('watchBest', { enabled, watch: token }).catch((err) => {
+        if (token === watch) message(err.message, true)
+      })
+  }
+  renderBest()
+}
+function showManual(result) {
+  manual = result
+  const label = {
+    live: '已挂单',
+    partially_filled: '部分成交',
+    filled: '已成交',
+    cancelled: '已撤销',
+    canceled: '已撤销',
+    rejected: '已拒绝',
+  }[result.status]
+  $('lookupRow').open = !label
+  message(
+    result.symbol +
+      ' · 单次挂单 · ' +
+      result.price +
+      ' · ' +
+      (label || (result.error || '状态待确认') + '，请先查单') +
+      ' · 不自动重试',
+    !label || ['cancelled', 'canceled', 'rejected'].includes(result.status),
+  )
+}
 function updateTicket() {
   const perp = $('venue').value === 'PERP',
-    market = $('type').value === 'market'
+    market = orderType === 'market'
   const supported = perp && ['BTCUSDT', 'ETHUSDT'].includes(asset.symbol)
-  $('chaseOption').disabled = !supported
-  if (!supported && $('type').value === 'chase') $('type').value = 'limit'
-  const chase = $('type').value === 'chase'
+  $('chaseOption').hidden = !supported
+  if (!supported && orderType === 'chase') orderType = 'limit'
+  for (const button of typeButtons)
+    button.setAttribute('aria-pressed', String(button.value === orderType))
+  syncBest()
+  const chase = orderType === 'chase'
   $('activationRow').hidden = !chase || !isClose()
   $('activation').value = ''
   $('policy').hidden = !chase
   if (chase) showPolicy()
   const amount = !perp && market && side === 'buy'
-  $('priceLabel').hidden = market || chase
-  $('price').required = !market && !chase
+  $('priceLabel').hidden = market || chase || orderType === 'join'
+  $('price').required = !market && !chase && orderType !== 'join'
   $('position').hidden = $('closing').hidden = !perp
   updateSizing(perp, amount)
   $('protect').hidden = !supported || closing
   panel.update()
-  const prefix = chase ? '追单' : ''
+
   let intent
   for (const [id, [direction, close, title]] of Object.entries(intents)) {
     const active = direction === side && close === closing
-    const label = perp ? prefix + title : direction === 'buy' ? '买入' : '卖出'
+    const label = perp ? title : direction === 'buy' ? '买入' : '卖出'
     $(id).textContent = label
     $(id).classList.toggle('chosen', active)
     $(id).setAttribute('aria-pressed', String(active))
@@ -403,7 +488,11 @@ function updateTicket() {
   }
   $('submit').textContent =
     (mode === 'live' ? '实盘 · ' : '') +
-    '预览' +
+    (chase
+      ? '预览自动追单 · '
+      : orderType === 'join'
+        ? '预览单次挂单 · '
+        : '预览') +
     intent +
     (closing && $('position').value === 'one' ? ' · 只减仓' : '')
   $('submit').classList.toggle('red', side === 'sell')
@@ -418,8 +507,8 @@ for (let i = 0; i < 10; i++) {
   labels[0].className = i < 5 ? 'down' : 'up'
   row.onclick = () => {
     if (!row.value || busy) return
-    if ($('type').value !== 'limit') {
-      $('type').value = 'limit'
+    if (orderType !== 'limit') {
+      orderType = 'limit'
       updateTicket()
     }
     $('price').value = row.value
@@ -494,7 +583,7 @@ function choose() {
     asset = instruments.find((i) => i.id === id)
     $('price').value = ''
     closing = false
-    $('orderScope').textContent = asset.label + ' · ' + asset.symbol
+    $('orderScope').textContent = '下单 · ' + asset.symbol
     $('orderSymbol').textContent = asset.symbol
     $('baseQty').textContent = '数量 (' + asset.base + ')'
     for (const id of ['last', 'low', 'high', 'pct']) $(id).textContent = '—'
@@ -634,6 +723,7 @@ $('keys').onclick = () => {
       generation++
       warn('')
       $('audit').hidden = true
+      manual = null
       mode = null
       $('clientOid').value = ''
       renderOrders([])
@@ -687,7 +777,7 @@ $('ticket').onsubmit = (e) => {
   e.preventDefault()
   if (!mode || !live) return
   act(async () => {
-    const type = $('type').value
+    const type = orderType
     const chase = type === 'chase'
     panel.update()
     $('task').hidden = !chase
@@ -727,7 +817,14 @@ $('ticket').onsubmit = (e) => {
       return
     }
     if (result.skipped) return
+    manual = null
     $('clientOid').value = result.clientOid
+    if (type === 'join') {
+      showManual({ ...result, symbol: asset.symbol })
+      await loadOrders()
+      return
+    }
+    $('lookupRow').open = !!result.error
     message(
       result.error ||
         '交易所已受理，请查单确认成交状态。' + (result.orderId || ''),
@@ -749,7 +846,13 @@ $('lookup').onclick = () =>
       ].join(' · '),
     )
   })
-for (const id of ['type', 'position']) $(id).onchange = updateTicket
+$('position').onchange = updateTicket
+for (const button of typeButtons)
+  button.onclick = () => {
+    if (orderType === button.value) return
+    orderType = button.value
+    updateTicket()
+  }
 for (const [id, [direction, close]] of Object.entries(intents))
   $(id).onclick = () => {
     side = direction

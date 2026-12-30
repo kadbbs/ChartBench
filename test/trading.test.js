@@ -287,3 +287,40 @@ test('adjusting leverage requires confirmation and a clear account scope', async
   await assert.rejects(t.run('leverage', d), /未确认/)
   assert.equal(writes, 1)
 })
+
+test('manual join locks the approved quote, never retries a timeout and blocks stale quotes', async () => {
+  let bid = '50001',
+    stale = false
+  const orders = []
+  const t = new Trading(new Map([['s', spot]]), async (_, detail) => {
+    assert.match(detail, /仅挂一次/)
+    bid = '50002'
+    return true
+  })
+  t.account = {
+    mode: 'demo',
+    rules: async () => rule,
+    quotes: {
+      price(market, side) {
+        assert.equal(market, spot)
+        assert.equal(side, 'buy')
+        if (stale) throw Error('stale')
+        return bid
+      },
+    },
+    call: async (method, path, order) => {
+      orders.push(order)
+      throw Error('timeout')
+    },
+  }
+  const input = { ...limit, orderType: 'join', mode: 'demo', id: 's' }
+  const result = await t.run('place', input)
+  assert.equal(result.error, 'timeout')
+  assert.equal(orders[0].price, '50001')
+  assert.equal(orders[0].timeInForce, 'post_only')
+  assert.equal(orders[0].orderType, 'limit')
+  assert.equal(orders[0].clientOid, result.clientOid)
+  stale = true
+  await assert.rejects(t.run('place', input), /stale/)
+  assert.equal(orders.length, 1)
+})

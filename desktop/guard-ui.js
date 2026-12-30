@@ -178,12 +178,24 @@ export function guardPanel(chart, invoke, context, redraw) {
       ? '止盈 ' + modes[p.tp.mode] + ' · 止损 ' + modes[p.sl.mode] + ' ›'
       : '＋ 预设止盈 / 止损'
     $('estimate').hidden = true
-    const { busy, frame, side, sizeMode, leverage, asset } = context()
+    const {
+      busy,
+      frame,
+      side,
+      sizeMode,
+      leverage,
+      asset,
+      orderType,
+      bestPrice,
+    } = context()
     if ((!p && sizeMode === 'base') || busy || !$('qty').value) return
-    const price = ['limit', 'post'].includes($('type').value)
-      ? $('price').value
-      : ''
-    if (!price && ['limit', 'post'].includes($('type').value)) return
+    const price =
+      orderType === 'join'
+        ? bestPrice
+        : ['limit', 'post'].includes(orderType)
+          ? $('price').value
+          : ''
+    if (!price && ['limit', 'post', 'join'].includes(orderType)) return
     try {
       const { tp, sl, targets, quantity } = await invoke('preview', {
         sizeMode,

@@ -34,7 +34,7 @@ try {
   await page.click('#depth button')
   assert.ok(await page.inputValue('#price'))
   await page.fill('#qty', '1')
-  await page.selectOption('#type', 'market')
+  await page.click('#types [value="market"]')
   assert.equal(await page.inputValue('#qty'), '')
   assert.equal(await page.innerText('#qtyUnit'), 'USDT')
   await page.click('#sell')
@@ -50,7 +50,7 @@ try {
   assert.match(await page.innerText('#submit'), /平多/)
   await page.waitForSelector('#legend b')
   assert.equal(await page.isDisabled('#submit'), true)
-  await page.selectOption('#type', 'chase')
+  await page.click('#types [value="chase"]')
   await page.click('#policy')
   await page.click('#defaults')
   assert.equal(await page.inputValue('#seconds'), '5')
@@ -71,7 +71,7 @@ try {
   await page.selectOption('#symbol', 'BTCUSDT')
   await page.click('#closeLong')
   assert.match(await page.innerText('#policy'), /8 秒后转市价/)
-  await page.selectOption('#type', 'market')
+  await page.click('#types [value="market"]')
   await page.click('#keys')
   assert.equal(await page.inputValue('#mode'), 'demo')
   await page.selectOption('#mode', 'live')
@@ -95,6 +95,7 @@ try {
         symbol: 'BTCUSDT',
         holdMode: 'one_way_mode',
         posSide: 'long',
+        avgPrice: '49900',
         available: '0.01',
         total: '0.01',
       },
@@ -116,12 +117,14 @@ try {
         const send = (msg) => this.onmessage({ data: JSON.stringify(msg) })
         if (op === 'login') return send({ event: 'login', code: '0' })
         send({ event: 'subscribe', arg })
-        if (arg.topic === 'books1')
-          send({
-            arg,
-            data: [{ a: [['50000.1']], b: [['50000']], ts: Date.now() }],
-          })
-        else {
+        if (arg.topic === 'books1') {
+          globalThis.pushBook = (bid = '50000', ask = '50000.1') =>
+            send({
+              arg,
+              data: [{ a: [[ask]], b: [[bid]], ts: Date.now() }],
+            })
+          globalThis.pushBook()
+        } else {
           const push = (row) => send({ arg, data: [row] })
           if (arg.topic === 'order') globalThis.pushOrder = push
           globalThis.channels[arg.topic] ??= push
@@ -166,7 +169,10 @@ try {
         return out(globalThis.mockGuards)
       if (url.includes('/unfilled-orders'))
         return out({ list: globalThis.mockOrders })
+      if (url.includes('/order-info'))
+        return out({ ...globalThis.mockOrders.at(-1), orderStatus: 'live' })
       if (url.endsWith('/place-order')) {
+        globalThis.placeCount = (globalThis.placeCount || 0) + 1
         const item = {
           ...JSON.parse(options.body),
           orderId: String(123 + globalThis.mockOrders.length),
@@ -210,7 +216,40 @@ try {
   assert.equal(state[1].defaultId, 0)
   await page.click('.order button')
   await page.waitForSelector('.order', { state: 'detached' })
-  await page.selectOption('#type', 'chase')
+  await page.click('#types [value="join"]')
+  await page.waitForFunction(
+    () => document.querySelector('#bestPrice').textContent === '50000.1',
+  )
+  await page.click('#closeShort')
+  assert.equal(await page.innerText('#bestPrice'), '50000')
+  await page.click('#closeLong')
+  await app.evaluate(() => globalThis.pushBook('50001', '50001.1'))
+  await page.waitForFunction(
+    () => document.querySelector('#bestPrice').textContent === '50001.1',
+  )
+  await page.locator('#ticket').evaluate((el) => (el.parentNode.scrollTop = 0))
+  await page.screenshot({ path: '/tmp/pulse-ticket.png' })
+  await page.click('#submit')
+  await page.waitForSelector('.order button')
+  const once = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(once.price, '50001.1')
+  assert.equal(once.timeInForce, 'post_only')
+  assert.equal(once.reduceOnly, 'yes')
+  assert.match(await page.innerText('#message'), /已挂单/)
+  await app.evaluate(() => {
+    globalThis.pushBook()
+    globalThis.channels.order({
+      ...globalThis.mockOrders.pop(),
+      orderStatus: 'cancelled',
+      cancelReason: 'post_only_fill_cancel',
+    })
+  })
+  await page.waitForFunction(() =>
+    document.querySelector('#message').textContent.includes('已撤销'),
+  )
+  await page.waitForSelector('.order', { state: 'detached' })
+  assert.equal(await app.evaluate(() => globalThis.placeCount), 2)
+  await page.click('#types [value="chase"]')
   await page.fill('#qty', '0.001')
   await page.click('#submit')
   await page.waitForFunction(() =>
@@ -228,7 +267,7 @@ try {
     globalThis.mockPositions = []
   })
   await page.click('#buy')
-  await page.selectOption('#type', 'limit')
+  await page.click('#types [value="limit"]')
   await page.fill('#price', '50000')
   await page.fill('#qty', '0.002')
   await page.selectOption('#sizeMode', 'quote')
