@@ -127,16 +127,18 @@ form {
   height: 36px;
 }
 #buy.chosen,
+#closeShort.chosen,
 #submit {
   background: #138a70;
   color: white;
 }
 #sell.chosen,
+#closeLong.chosen,
 #submit.red {
   background: #ce4357;
   color: white;
 }
-#ticket label:not(#reduceLabel) {
+#ticket label {
   height: 40px;
   padding: 0 10px;
   gap: 8px;
@@ -173,7 +175,6 @@ form {
   flex: 1;
   font: 11px monospace;
 }
-#reduceLabel,
 #liveLabel {
   height: auto;
   justify-content: start;
@@ -381,4 +382,16 @@ dialog {
   color: #ffbac3;
   background: #4c272e;
   font-size: 12px;
+}
+
+#buy:not(.chosen),
+#closeShort:not(.chosen) {
+  color: #48d7b0;
+}
+#sell:not(.chosen),
+#closeLong:not(.chosen) {
+  color: #ff8294;
+}
+#closing {
+  margin-top: -4px;
 }

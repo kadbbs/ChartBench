@@ -86,10 +86,6 @@
         </div>
         <form id="ticket">
           <div class="choice">
-            <button type="button" id="buy" class="chosen">买入</button
-            ><button type="button" id="sell">卖出</button>
-          </div>
-          <div class="choice">
             <select aria-label="订单类型" id="type">
               <option value="limit">限价委托 · GTC</option>
               <option value="post">限价 · Post Only</option>
@@ -98,12 +94,17 @@
             </select>
             <select aria-label="持仓模式" hidden id="position">
               <option value="hedge">双向持仓</option>
-              <option value="one">单向持仓</option>
+              <option selected value="one">单向持仓</option>
             </select>
           </div>
-          <label id="reduceLabel" hidden
-            ><input type="checkbox" id="reduce" />平仓 / 只减仓</label
-          >
+          <div class="choice">
+            <button type="button" id="buy" class="chosen">买入</button
+            ><button type="button" id="sell">卖出</button>
+          </div>
+          <div class="choice" id="closing" hidden>
+            <button type="button" id="closeLong">平多</button>
+            <button type="button" id="closeShort">平空</button>
+          </div>
           <button type="button" id="policy" hidden></button>
           <label hidden id="activationRow"
             >止盈触发价<input

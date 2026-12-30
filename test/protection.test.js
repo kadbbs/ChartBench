@@ -38,6 +38,7 @@ function fixture(changes = {}) {
     pending: async () => [],
     rules: async () => spec,
     async call(method, path, body) {
+      if (path.endsWith('/account/settings')) return { holdMode: 'hedge_mode' }
       if (method === 'GET')
         return path.includes('current-position')
           ? { list: a.positions || [] }

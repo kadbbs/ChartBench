@@ -148,7 +148,14 @@ const px = (x) =>
     minimumFractionDigits: asset.precision,
     maximumFractionDigits: asset.precision,
   })
-const isClose = () => $('reduce').checked
+let closing = false
+const isClose = () => closing
+const intents = {
+  buy: ['buy', false, '开多'],
+  sell: ['sell', false, '开空'],
+  closeLong: ['sell', true, '平多'],
+  closeShort: ['buy', true, '平空'],
+}
 const policyKey = () =>
   ['chase.v1', mode || 'demo', asset.id, isClose() ? 'close' : 'open'].join('.')
 const defaults = () => ({
@@ -271,7 +278,8 @@ function setState() {
     'price',
     'qty',
     'position',
-    'reduce',
+    'closeLong',
+    'closeShort',
     'type',
     'buy',
     'sell',
@@ -296,22 +304,27 @@ function updateTicket() {
   const amount = !perp && market && side === 'buy'
   $('priceLabel').hidden = market || chase
   $('price').required = !market && !chase
-  $('position').hidden = $('reduceLabel').hidden = !perp
+  $('position').hidden = $('closing').hidden = !perp
   $('qtyName').textContent = amount ? '金额' : '数量'
   $('qtyUnit').textContent = amount ? 'USDT' : asset.base
   $('qty').value = ''
-  $('buy').classList.toggle('chosen', side === 'buy')
-  $('sell').classList.toggle('chosen', side === 'sell')
-  const reduce = $('reduce').checked
-  $('protect').hidden = !supported || reduce
+  $('protect').hidden = !supported || closing
   panel.update()
-  const dir = side === 'buy' ? '买入' : '卖出'
-  const intent =
-    $('position').value === 'hedge'
-      ? (reduce ? '平' : '开') + ((side === 'buy') !== reduce ? '多' : '空')
-      : dir + (reduce ? ' · 只减仓' : '')
+  const prefix = chase ? '追单' : ''
+  let intent
+  for (const [id, [direction, close, title]] of Object.entries(intents)) {
+    const active = direction === side && close === closing
+    const label = perp ? prefix + title : direction === 'buy' ? '买入' : '卖出'
+    $(id).textContent = label
+    $(id).classList.toggle('chosen', active)
+    $(id).setAttribute('aria-pressed', String(active))
+    if (active) intent = label
+  }
   $('submit').textContent =
-    (mode === 'live' ? '实盘 · ' : '') + '预览' + (perp ? intent : dir)
+    (mode === 'live' ? '实盘 · ' : '') +
+    '预览' +
+    intent +
+    (closing && $('position').value === 'one' ? ' · 只减仓' : '')
   $('submit').classList.toggle('red', side === 'sell')
 }
 const cells = []
@@ -399,7 +412,7 @@ function choose() {
     $('audit').hidden = true
     asset = instruments.find((i) => i.id === id)
     $('price').value = ''
-    $('reduce').checked = false
+    closing = false
     $('orderScope').textContent = asset.label + ' · ' + asset.symbol
     $('orderSymbol').textContent = asset.symbol
     $('baseQty').textContent = '数量 (' + asset.base + ')'
@@ -616,7 +629,7 @@ $('ticket').onsubmit = (e) => {
         qty: $('qty').value,
         price: $('price').value,
         positionMode: $('position').value,
-        reduce: $('reduce').checked,
+        reduce: closing,
       })
     } catch (err) {
       if (chase) {
@@ -655,10 +668,11 @@ $('lookup').onclick = () =>
       ].join(' · '),
     )
   })
-for (const id of ['type', 'reduce', 'position']) $(id).onchange = updateTicket
-for (const id of ['buy', 'sell'])
+for (const id of ['type', 'position']) $(id).onchange = updateTicket
+for (const [id, [direction, close]] of Object.entries(intents))
   $(id).onclick = () => {
-    side = id
+    side = direction
+    closing = close
     updateTicket()
   }
 $('symbol').onchange = $('venue').onchange = choose

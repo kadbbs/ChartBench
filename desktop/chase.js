@@ -1,4 +1,4 @@
-import { decimal, describe, orderDraft } from './trading.js'
+import { decimal, describe, orderDraft, checkIntent } from './trading.js'
 import { streams } from './streams.js'
 
 function format(n) {
@@ -190,6 +190,18 @@ export class Chase {
     await this.reconcile()
   }
   async place(market = false) {
+    if (!this.count || this.input.positionMode === 'one') {
+      await checkIntent(
+        this.account,
+        this.market,
+        this.input,
+        format(this.remaining),
+      )
+      this.check()
+      if (this.reason || (!market && Date.now() >= this.end)) return
+      if (market && Date.now() > this.end + 5000)
+        throw Error('仓位核对超时，未转市价')
+    }
     const order = orderDraft(
       this.market,
       {

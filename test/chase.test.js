@@ -14,6 +14,11 @@ function fixture(handler, changes = {}) {
   const orders = [],
     updates = []
   const account = {
+    guard: {
+      positions: async () => [
+        { posSide: 'short', holdMode: 'one_way_mode', available: '1' },
+      ],
+    },
     rules: async () => ({
       pricePrecision: 1,
       priceMultiplier: '0.1',

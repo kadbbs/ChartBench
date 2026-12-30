@@ -239,9 +239,10 @@ export function describe(order) {
     ? ((order.side === 'buy') === (order.posSide === 'long') ? '开' : '平') +
       (order.posSide === 'long' ? '多' : '空')
     : order.reduceOnly === 'yes'
-      ? '只减仓'
+      ? (order.side === 'buy' ? '平空' : '平多') + ' · 单向只减仓'
       : perp
-        ? '单向，可开仓或反向'
+        ? (order.side === 'buy' ? '开多' : '开空') +
+          ' · 单向净持仓，成交前仓位变化可能导致反手'
         : ''
   return [
     order.symbol + ' · ' + (perp ? 'USDT 永续' : '现货'),
@@ -258,6 +259,30 @@ export function describe(order) {
         ' USDT（不含费用）'
       : '市价 · 成交价格可能变化',
   ].join('\n')
+}
+
+// One-way opens are net orders. Bitget has no open-only flag.
+export async function checkIntent(account, market, input, qty = input.qty) {
+  if (market.category !== 'USDT-FUTURES') return
+  const rows = await account.guard.positions(market)
+  const mode = input.positionMode === 'one' ? 'one_way_mode' : 'hedge_mode'
+  const actual = rows.length
+    ? rows[0].holdMode
+    : (await account.call('GET', '/api/v3/account/settings'))?.holdMode
+  if (actual !== mode || rows.some((row) => row.holdMode !== mode))
+    throw Error('持仓模式不一致，请核对 Bitget 账户与下单面板')
+  if (mode !== 'one_way_mode') return
+  const direction = (input.side === 'buy') !== input.reduce ? 'long' : 'short'
+  if (!input.reduce) {
+    if (rows.some((row) => row.posSide !== direction))
+      throw Error('已有反向仓位，请先平仓后再开仓')
+    return
+  }
+  const pos = rows.find((row) => row.posSide === direction)
+  if (!pos)
+    throw Error(direction === 'long' ? '没有可平的多仓' : '没有可平的空仓')
+  if (decimal(qty) > decimal(pos.available))
+    throw Error('超过可平数量 ' + pos.available + '，请检查已有平仓挂单')
 }
 
 export class Trading {
@@ -302,6 +327,7 @@ export class Trading {
           ))
         )
           return { skipped: true }
+        await checkIntent(a, market, data)
         if (this.account !== a) throw Error('交易会话已结束')
         if (plan) {
           await a.guard.checkStart(plan)

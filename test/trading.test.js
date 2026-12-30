@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import {
   BitgetAccount,
+  checkIntent,
   Trading,
   orderDraft,
   describe,
@@ -156,4 +157,39 @@ test('confirmation is mandatory, requests serialized, unknown order outcomes nev
   })
   await t.run('disconnect')
   await assert.rejects(t.run('pending', args))
+})
+test('one-way entry and exit respect net direction, available quantity and account mode', async () => {
+  const input = {
+    ...limit,
+    positionMode: 'one',
+    reduce: false,
+    side: 'sell',
+    qty: '0.01',
+  }
+  let rows = []
+  const account = {
+    guard: { positions: async () => rows },
+    call: async () => ({ holdMode: 'one_way_mode' }),
+  }
+  await checkIntent(account, perp, input)
+  const short = orderDraft(perp, input, rule)
+  assert.equal(short.reduceOnly, 'no')
+  assert.equal(short.posSide, undefined)
+  assert.match(describe(short), /开空/)
+  rows = [{ holdMode: 'one_way_mode', posSide: 'long', available: '0.01' }]
+  await assert.rejects(checkIntent(account, perp, input), /反向/)
+  await checkIntent(account, perp, { ...input, reduce: true })
+  await assert.rejects(
+    checkIntent(account, perp, { ...input, reduce: true }, '0.011'),
+    /超过可平/,
+  )
+  await assert.rejects(
+    checkIntent(account, perp, { ...input, side: 'buy', reduce: true }),
+    /空仓/,
+  )
+  rows = []
+  await assert.rejects(
+    checkIntent(account, perp, { ...input, positionMode: 'hedge' }),
+    /模式/,
+  )
 })

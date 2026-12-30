@@ -38,7 +38,13 @@ try {
   await page.click('#sell')
   assert.equal(await page.innerText('#qtyUnit'), 'BTC')
   await page.selectOption('#venue', 'PERP')
-  await page.click('#reduce')
+  assert.equal(await page.inputValue('#position'), 'one')
+  assert.equal(await page.innerText('#sell'), '开空')
+  await page.click('#sell')
+  assert.match(await page.innerText('#submit'), /开空/)
+  await page.click('#closeShort')
+  assert.match(await page.innerText('#submit'), /平空 · 只减仓/)
+  await page.click('#closeLong')
   assert.match(await page.innerText('#submit'), /平多/)
   await page.waitForSelector('#legend b')
   assert.equal(await page.isDisabled('#submit'), true)
@@ -50,18 +56,18 @@ try {
   await page.check('#taker')
   await page.fill('#seconds', '8')
   await page.click('#policyForm button:last-child')
-  await page.click('#reduce')
+  await page.click('#sell')
   await page.click('#policy')
   assert.equal(await page.inputValue('#seconds'), '15')
   assert.equal(await page.isVisible('#takerRow'), false)
   await page.click('#exitPolicy')
-  await page.click('#reduce')
+  await page.click('#closeLong')
   assert.match(await page.innerText('#policy'), /8 秒后转市价/)
   await page.selectOption('#symbol', 'ETHUSDT')
-  await page.click('#reduce')
+  await page.click('#closeLong')
   assert.match(await page.innerText('#policy'), /5 秒后撤单/)
   await page.selectOption('#symbol', 'BTCUSDT')
-  await page.click('#reduce')
+  await page.click('#closeLong')
   assert.match(await page.innerText('#policy'), /8 秒后转市价/)
   await page.selectOption('#type', 'market')
   await page.click('#keys')
@@ -80,7 +86,16 @@ try {
     const real = globalThis.fetch
     globalThis.mockOrders = []
     globalThis.channels = {}
-    globalThis.mockPositions = []
+    globalThis.mockPositions = [
+      {
+        category: 'USDT-FUTURES',
+        symbol: 'BTCUSDT',
+        holdMode: 'one_way_mode',
+        posSide: 'long',
+        available: '0.01',
+        total: '0.01',
+      },
+    ]
     globalThis.mockGuards = []
     const Native = globalThis.WebSocket
     globalThis.WebSocket = class {
@@ -126,6 +141,8 @@ try {
             minOrderQty: '0.0001',
           },
         ])
+      if (url.includes('/account/settings'))
+        return out({ holdMode: 'one_way_mode' })
       if (url.includes('/current-position'))
         return out({ list: globalThis.mockPositions })
       if (url.includes('/unfilled-strategy-orders'))
@@ -170,7 +187,8 @@ try {
     globalThis.confirmation,
   ])
   assert.equal(state[0][0].side, 'sell')
-  assert.equal(state[0][0].posSide, 'long')
+  assert.equal(state[0][0].reduceOnly, 'yes')
+  assert.equal(state[0][0].posSide, undefined)
   assert.match(state[1].message, /模拟盘/)
   assert.equal(state[1].defaultId, 0)
   await page.click('.order button')
@@ -189,7 +207,9 @@ try {
     document.querySelector('#progress').textContent.includes('手动停止'),
   )
   assert.deepEqual(await app.evaluate(() => globalThis.mockOrders), [])
-  await page.click('#reduce')
+  await app.evaluate(() => {
+    globalThis.mockPositions = []
+  })
   await page.click('#buy')
   await page.selectOption('#type', 'limit')
   await page.click('#protect')
@@ -223,6 +243,7 @@ try {
       {
         ...row,
         posSide: 'long',
+        holdMode: 'one_way_mode',
         avgPrice: row.price,
         available: '0.003',
         total: '0.003',
@@ -245,7 +266,8 @@ try {
   assert.equal(tp.timeInForce, 'post_only')
   assert.equal(tp.price, '50500')
   assert.equal(tp.side, 'sell')
-  assert.equal(tp.posSide, 'long')
+  assert.equal(tp.posSide, undefined)
+  assert.equal(tp.reduceOnly, 'yes')
   assert.equal(tp.qty, '0.003')
   assert.match(await page.innerText('#orderList'), /止损/)
   assert.match(await page.innerText('#orderList'), /止盈 卖出/)
