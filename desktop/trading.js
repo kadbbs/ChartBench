@@ -285,6 +285,122 @@ export async function checkIntent(account, market, input, qty = input.qty) {
     throw Error('超过可平数量 ' + pos.available + '，请检查已有平仓挂单')
 }
 
+function quantityString(value) {
+  const digits = value.toString().padStart(19, '0')
+  const fraction = digits.slice(-18).replace(/0+$/, '')
+  return digits.slice(0, -18) + (fraction ? '.' + fraction : '')
+}
+export function leverageValue(raw, spec = {}) {
+  if (
+    typeof raw !== 'string' ||
+    !/^\d{1,3}$/.test(raw) ||
+    +raw < Number(spec.minLeverage || 1) ||
+    +raw > Number(spec.maxLeverage || 999) ||
+    +raw === 0
+  )
+    throw Error('杠杆须为合约允许的正整数')
+  return String(+raw)
+}
+
+export async function accountLeverage(account, market) {
+  if (market.category !== categories.PERP) throw Error('仅支持 USDT 永续')
+  const settings = await account.call('GET', '/api/v3/account/settings')
+  const config = settings?.symbolConfigList?.find(
+    (row) =>
+      row.category?.toUpperCase() === market.category &&
+      row.symbol === market.symbol &&
+      row.marginMode === 'crossed',
+  )
+  if (!config || !['number', 'string'].includes(typeof config.leverage))
+    throw Error('无法读取该合约全仓杠杆，请在 Bitget 核实')
+  return leverageValue(String(config.leverage))
+}
+export async function verifyLeverage(account, market, input) {
+  if (input.sizeMode !== 'margin') return
+  const current = await accountLeverage(account, market)
+  if (current !== leverageValue(input.leverage))
+    throw Error('当前全仓杠杆为 ' + current + '×，请核对倍数或先单独设置杠杆')
+}
+
+// Convert exactly once. The exchange, protection and replacement orders all use base units.
+export function openingSize(market, input, spec, price) {
+  const kind = input.sizeMode ?? 'base'
+  if (kind === 'base') return { input, detail: '' }
+  if (
+    market.category !== categories.PERP ||
+    input.reduce !== false ||
+    !['quote', 'margin'].includes(kind)
+  )
+    throw Error('金额换算仅用于永续开仓')
+  const multiplier =
+    kind === 'margin' ? leverageValue(input.leverage, spec) : '1'
+  const target = decimal(input.qty) * BigInt(multiplier)
+  const px = decimal(price)
+  if (!px || !target) throw Error('请输入有效的价格和金额')
+  const step =
+    decimal(spec.quantityMultiplier || '0') ||
+    10n ** BigInt(18 - Number(spec.quantityPrecision))
+  const units = ((target * scale) / px / step) * step
+  if (!units || units < decimal(spec.minOrderQty || '0'))
+    throw Error(
+      '金额不足最小下单数量 ' + (spec.minOrderQty || quantityString(step)),
+    )
+  if (units * px < decimal(spec.minOrderAmount || '0') * scale)
+    throw Error('换算后不足最小委托额 ' + spec.minOrderAmount + ' USDT')
+  const qty = quantityString(units)
+  const detail =
+    '\n' +
+    (kind === 'margin'
+      ? '全仓保证金预算 ' + input.qty + ' USDT × ' + multiplier + ' 倍 · '
+      : '') +
+    '目标名义金额 ' +
+    quantityString(target) +
+    ' USDT\n参考价 ' +
+    price +
+    ' · 换算后约 ' +
+    notional(price, qty) +
+    ' USDT' +
+    '\n按数量步长向下取整，币数固定。实际成交额和保证金受价格及费用影响。'
+  return { input: { ...input, qty }, detail }
+}
+
+async function changeLeverage(account, market, input, confirm, env) {
+  const current = await accountLeverage(account, market)
+  const next = leverageValue(input.leverage, await account.rules(market))
+  if (current === next) return { leverage: current }
+  if (
+    !(await confirm(
+      env + ' · 调整杠杆',
+      market.symbol +
+        ' · 全仓 ' +
+        current +
+        '× → ' +
+        next +
+        '×\n修改交易所合约设置，会影响保证金和风险，后续订单也会使用新倍数。本次不会下单。',
+    ))
+  )
+    return { skipped: true }
+  const { positions, strategies } = await account.guard.snapshot(market)
+  if (
+    positions.length ||
+    strategies.length ||
+    (await account.pending(market)).length
+  )
+    throw Error('调整杠杆前请先核对并处理该合约持仓和委托')
+  if (account.guard.closed) throw Error('交易会话已结束')
+  try {
+    await account.call('POST', '/api/v3/account/set-leverage', {
+      ...market,
+      marginMode: 'crossed',
+      leverage: next,
+    })
+    if ((await accountLeverage(account, market)) !== next) throw Error()
+  } catch {
+    throw Error('杠杆修改未确认，请在 Bitget 核对全仓倍数和账户管理权限')
+  }
+  return { leverage: next }
+}
+
 export class Trading {
   constructor(markets, confirm, create = (keys) => new BitgetAccount(keys)) {
     this.markets = markets
@@ -314,19 +430,37 @@ export class Trading {
       if (action === 'pending') return a.pending(market)
       if (action === 'lookup') return a.lookup(data.clientOid)
       const env = a.mode === 'live' ? '实盘 · 真实资金' : '模拟盘'
+      if (action === 'leverage')
+        return changeLeverage(a, market, data, this.confirm, env)
       if (action === 'place') {
         const spec = await a.rules(market)
+        let price = data.orderType === 'limit' ? data.price : undefined
+        if (data.sizeMode && data.sizeMode !== 'base' && !price) {
+          const rows = await a.call(
+            'GET',
+            '/api/v3/market/tickers',
+            market,
+            false,
+          )
+          const quote = rows.find((q) => q.symbol === market.symbol)
+          if (!(Math.abs(Date.now() - Number(quote?.ts)) < 5000))
+            throw Error('市价参考行情过期')
+          price = data.side === 'buy' ? quote.ask1Price : quote.bid1Price
+        }
+        const sized = openingSize(market, data, spec, price)
+        data = sized.input
         const order = orderDraft(market, data, spec)
         const plan = data.protection
-          ? await a.guard.prepare(market, data, spec, order.price)
+          ? await a.guard.prepare(market, data, spec, price)
           : null
         if (
           !(await this.confirm(
             env + ' · 确认下单',
-            describe(order) + (plan?.detail || ''),
+            describe(order) + sized.detail + (plan?.detail || ''),
           ))
         )
           return { skipped: true }
+        await verifyLeverage(a, market, data)
         await checkIntent(a, market, data)
         if (this.account !== a) throw Error('交易会话已结束')
         if (plan) {

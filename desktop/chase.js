@@ -1,4 +1,11 @@
-import { decimal, describe, orderDraft, checkIntent } from './trading.js'
+import {
+  decimal,
+  describe,
+  orderDraft,
+  checkIntent,
+  openingSize,
+  verifyLeverage,
+} from './trading.js'
 import { streams } from './streams.js'
 
 function format(n) {
@@ -364,6 +371,9 @@ export class Chase {
       this.anchor = decimal(this.price)
       this.check()
       if (this.reason) throw Error(this.reason)
+      const sized = openingSize(this.market, this.input, this.spec, this.price)
+      this.input = sized.input
+      this.remaining = decimal(this.input.qty)
       const draft = orderDraft(
         this.market,
         {
@@ -382,7 +392,7 @@ export class Chase {
           draft.price,
         )
       const detail = [
-        describe(draft) + (this.plan?.detail || ''),
+        describe(draft) + sized.detail + (this.plan?.detail || ''),
         this.activation
           ? '本机等待最多 15 分钟。' +
             (this.buy ? '卖一 ≤ ' : '买一 ≥ ') +
@@ -404,6 +414,7 @@ export class Chase {
         '断线或异常时停止，请自行核对交易所委托。',
       ].join('\n')
       if (!(await confirm(env + ' · 确认追单', detail))) return
+      await verifyLeverage(this.account, this.market, this.input)
       if (this.plan) await this.account.guard.checkStart(this.plan)
       if (this.activation) await this.activate(position)
       state = await this.execute()

@@ -178,18 +178,20 @@ export function guardPanel(chart, invoke, context, redraw) {
       ? '止盈 ' + modes[p.tp.mode] + ' · 止损 ' + modes[p.sl.mode] + ' ›'
       : '＋ 预设止盈 / 止损'
     $('estimate').hidden = true
-    const { busy, frame, side } = context()
-    if (!p || busy || !$('qty').value) return
+    const { busy, frame, side, sizeMode, leverage, asset } = context()
+    if ((!p && sizeMode === 'base') || busy || !$('qty').value) return
     const price = ['limit', 'post'].includes($('type').value)
       ? $('price').value
       : ''
     if (!price && ['limit', 'post'].includes($('type').value)) return
     try {
-      const { tp, sl, targets } = await invoke('preview', {
+      const { tp, sl, targets, quantity } = await invoke('preview', {
+        sizeMode,
+        leverage,
         side,
         frame,
         price,
-        qty: $('qty').value,
+        qty: $('qty').value.trim(),
         positionMode: $('position').value,
         reduce: false,
         protection: p,
@@ -210,7 +212,13 @@ export function guardPanel(chart, invoke, context, redraw) {
       push('sl', sl, -1)
       push('tp', tp, -1)
       targets.forEach((price, i) => push('tp', price, i))
-      $('estimate').textContent = '图表预估 · 可拖动预设线 · 以确认框为准'
+      $('estimate').textContent = [
+        sizeMode !== 'base' ? '预估 ' + quantity + ' ' + asset.base : '',
+        p ? '可拖动预设线' : '',
+        '以确认框为准',
+      ]
+        .filter(Boolean)
+        .join(' · ')
       redraw()
     } catch (err) {
       if (n === seq) $('estimate').textContent = err.message

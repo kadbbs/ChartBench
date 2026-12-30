@@ -7,7 +7,7 @@ import { Engine } from '../market/engine.js'
 import { Gateway } from '../gateway.js'
 import { Protection, atr14, protectionPlan } from './protection.js'
 import { Chase } from './chase.js'
-import { Trading, categories } from './trading.js'
+import { Trading, categories, openingSize, accountLeverage } from './trading.js'
 
 const instruments = new Map(),
   markets = new Map(),
@@ -49,7 +49,12 @@ const trading = new Trading(markets, async (message, detail) => {
     type: 'warning',
     message,
     detail,
-    buttons: ['返回', '确认' + (message.endsWith('撤单') ? '撤单' : '下单')],
+    buttons: [
+      '返回',
+      message.endsWith('调整杠杆')
+        ? '确认调整杠杆'
+        : '确认' + (message.endsWith('撤单') ? '撤单' : '下单'),
+    ],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -85,20 +90,37 @@ ipcMain.handle('trade', async (e, action, data) => {
       task?.stop()
       return {}
     }
+    if (action === 'sizeInfo') {
+      const market = markets.get(data.id),
+        a = trading.account
+      if (!a || a.mode !== data.mode || market?.category !== categories.PERP)
+        throw Error('请选择永续合约并连接账户')
+      const [spec, leverage] = await Promise.all([
+        a.rules(market),
+        accountLeverage(a, market).catch(() => null),
+      ])
+      a.sizeRules ??= new Map()
+      a.sizeRules.set(data.id, spec)
+      return { value: { leverage } }
+    }
     if (action === 'preview') {
       const market = markets.get(data.id),
         item = instruments.get(data.id)
       const state = gateways.get(data.id).engine.states.get(data.id)
       const price = data.price || String(state.quote?.price || 0)
-      const plan = protectionPlan(
-        market,
-        data,
-        { pricePrecision: item.precision, quantityPrecision: 8 },
-        price,
-        () => atr14(state.groups.get(data.frame)?.series.rows),
+      const spec = trading.account?.sizeRules?.get(data.id) ?? {
+        pricePrecision: item.precision,
+        quantityPrecision: 8,
+      }
+      const sized = openingSize(market, data, spec, price)
+      const quantity = sized.input.qty
+      if (!data.protection) return { value: { quantity, targets: [] } }
+      const plan = protectionPlan(market, sized.input, spec, price, () =>
+        atr14(state.groups.get(data.frame)?.series.rows),
       )
       return {
         value: {
+          quantity,
           tp: plan.preset.takeProfit,
           sl: plan.preset.stopLoss,
           targets: plan.levels.map((x) => x.price),

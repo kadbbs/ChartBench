@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto'
 import {
   BitgetAccount,
   checkIntent,
+  openingSize,
   Trading,
   orderDraft,
   describe,
@@ -192,4 +193,97 @@ test('one-way entry and exit respect net direction, available quantity and accou
     checkIntent(account, perp, { ...input, positionMode: 'hedge' }),
     /模式/,
   )
+})
+
+test('USDT sizing rounds down to lot, distinguishes leveraged margin and notional', () => {
+  const spec = { ...rule, maxLeverage: '50', quantityMultiplier: '0.0005' }
+  const input = { sizeMode: 'quote', reduce: false, qty: '123', leverage: '10' }
+  assert.equal(openingSize(perp, input, spec, '50000').input.qty, '0.002')
+  const margin = { ...input, sizeMode: 'margin' }
+  const sized = openingSize(perp, margin, spec, '50000')
+  assert.equal(sized.input.qty, '0.0245')
+  assert.match(sized.detail, /1230 USDT/)
+  assert.throws(() =>
+    openingSize(perp, { ...margin, leverage: '51' }, spec, '50000'),
+  )
+  assert.throws(() => openingSize(perp, { ...input, qty: '2' }, spec, '50000'))
+  assert.throws(() =>
+    openingSize(perp, { ...input, reduce: true }, spec, '50000'),
+  )
+  assert.throws(() => openingSize(spot, input, spec, '50000'))
+})
+test('market sizing uses ask for buys, mismatched leverage never changes settings or places', async () => {
+  const submitted = []
+  const trade = new Trading(new Map([['p', perp]]), async () => true)
+  trade.account = {
+    mode: 'demo',
+    rules: async () => rule,
+    guard: { positions: async () => [] },
+    call: async (method, path, data) => {
+      if (method === 'POST') {
+        submitted.push(data)
+        return { orderId: 'ok' }
+      }
+      if (path.endsWith('tickers'))
+        return [
+          { ...perp, ts: Date.now(), ask1Price: '50000', bid1Price: '49000' },
+        ]
+      return {
+        holdMode: 'one_way_mode',
+        symbolConfigList: [{ ...perp, marginMode: 'crossed', leverage: '10' }],
+      }
+    },
+  }
+  const input = {
+    id: 'p',
+    mode: 'demo',
+    side: 'buy',
+    sizeMode: 'margin',
+    qty: '100',
+    leverage: '20',
+    orderType: 'market',
+    reduce: false,
+    positionMode: 'one',
+  }
+  await assert.rejects(trade.run('place', input), /10×/)
+  assert.equal(submitted.length, 0)
+  await trade.run('place', { ...input, leverage: '10' })
+  assert.deepEqual(
+    submitted.map((x) => x.qty),
+    ['0.02'],
+  )
+  assert.equal(submitted[0].price, undefined)
+  assert.equal(submitted[0].leverage, undefined)
+})
+test('adjusting leverage requires confirmation and a clear account scope', async () => {
+  let approved = false,
+    occupied = false,
+    writes = 0
+  const t = new Trading(new Map([['p', perp]]), async () => approved)
+  t.account = {
+    mode: 'demo',
+    pending: async () => [],
+    rules: async () => rule,
+    guard: {
+      snapshot: async () => ({
+        positions: occupied ? [{}] : [],
+        strategies: [],
+      }),
+    },
+    call: async (method) => {
+      if (method === 'POST') writes++
+      return {
+        symbolConfigList: [{ ...perp, marginMode: 'crossed', leverage: '10' }],
+      }
+    },
+  }
+  const d = { mode: 'demo', id: 'p', leverage: '5' }
+  assert.equal((await t.run('leverage', d)).skipped, true)
+  approved = true
+  occupied = true
+  await assert.rejects(t.run('leverage', d), /持仓/)
+  assert.equal(writes, 0)
+  occupied = false
+  await assert.rejects(t.run('leverage', d), /未确认/)
+  assert.equal(writes, 1)
 })

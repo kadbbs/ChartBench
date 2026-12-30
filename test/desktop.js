@@ -6,15 +6,17 @@ import { join } from 'node:path'
 const profile = await mkdtemp(join(tmpdir(), 'pulse-test-'))
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
-const app = await electron.launch({
-  env,
-  executablePath: process.env.PULSE_BINARY || undefined,
-  args: [
-    '--user-data-dir=' + profile,
-    ...(process.env.PULSE_BINARY ? [] : ['dist/desktop']),
-  ],
-  timeout: 20000,
-})
+const launch = () =>
+  electron.launch({
+    env,
+    executablePath: process.env.PULSE_BINARY || undefined,
+    args: [
+      '--user-data-dir=' + profile,
+      ...(process.env.PULSE_BINARY ? [] : ['dist/desktop']),
+    ],
+    timeout: 20000,
+  })
+const app = await launch()
 try {
   const page = await app.firstWindow()
   const errors = []
@@ -85,6 +87,7 @@ try {
   await app.evaluate(({ dialog }) => {
     const real = globalThis.fetch
     globalThis.mockOrders = []
+    globalThis.lev = '10'
     globalThis.channels = {}
     globalThis.mockPositions = [
       {
@@ -142,7 +145,21 @@ try {
           },
         ])
       if (url.includes('/account/settings'))
-        return out({ holdMode: 'one_way_mode' })
+        return out({
+          holdMode: 'one_way_mode',
+          symbolConfigList: [
+            {
+              category: 'USDT-FUTURES',
+              symbol: 'BTCUSDT',
+              marginMode: 'crossed',
+              leverage: globalThis.lev,
+            },
+          ],
+        })
+      if (url.endsWith('/account/set-leverage')) {
+        globalThis.lev = JSON.parse(options.body).leverage
+        return out('success')
+      }
       if (url.includes('/current-position'))
         return out({ list: globalThis.mockPositions })
       if (url.includes('/unfilled-strategy-orders'))
@@ -212,6 +229,41 @@ try {
   })
   await page.click('#buy')
   await page.selectOption('#type', 'limit')
+  await page.fill('#price', '50000')
+  await page.fill('#qty', '0.002')
+  await page.selectOption('#sizeMode', 'quote')
+  assert.equal(await page.inputValue('#qty'), '')
+  await page.fill('#qty', '1234')
+  await page.click('#sell')
+  assert.equal(await page.inputValue('#qty'), '1234')
+  await page.selectOption('#sizeMode', 'margin')
+  await page.waitForFunction(
+    () => document.querySelector('#leverage').value === '10',
+  )
+  await page.fill('#qty', '50')
+  await page.fill('#leverage', '5')
+  await page.click('#setLev')
+  await page.waitForFunction(
+    () => document.querySelector('#currentLev').textContent === '全仓 5×',
+  )
+  assert.equal(await app.evaluate(() => globalThis.mockOrders.length), 0)
+  await page.click('#submit')
+  await page.waitForSelector('.order')
+  const opened = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(opened.qty, '0.005')
+  assert.equal(opened.side, 'sell')
+  assert.equal(opened.reduceOnly, 'no')
+  assert.equal(await page.inputValue('#qty'), '50')
+  await page.click('.order button')
+  await page.waitForSelector('.order', { state: 'detached' })
+  await page.selectOption('#symbol', 'ETHUSDT')
+  assert.equal(await page.inputValue('#qty'), '')
+  await page.selectOption('#symbol', 'BTCUSDT')
+  assert.equal(await page.inputValue('#sizeMode'), 'margin')
+  assert.equal(await page.inputValue('#qty'), '50')
+  await page.selectOption('#sizeMode', 'base')
+  assert.equal(await page.inputValue('#qty'), '0.002')
+  await page.click('#buy')
   await page.click('#protect')
   await page.selectOption('#tpmode', 'maker')
   await page.fill('#tpvalue', '1')
@@ -290,7 +342,24 @@ try {
     () => document.getElementById('keys').textContent === '连接 API',
   )
   assert.deepEqual(errors, [])
-  console.log('Desktop UI checks passed')
+  await page.selectOption('#sizeMode', 'quote')
+  assert.equal(await page.inputValue('#qty'), '1234')
 } finally {
   await app.close()
+}
+
+const reopened = await launch()
+try {
+  const page = await reopened.firstWindow()
+  await page.waitForSelector('#symbol option', { state: 'attached' })
+  await page.selectOption('#venue', 'PERP')
+  assert.equal(await page.inputValue('#sizeMode'), 'quote')
+  assert.equal(await page.inputValue('#qty'), '1234')
+  await page.selectOption('#sizeMode', 'margin')
+  assert.equal(await page.inputValue('#qty'), '50')
+  await page.click('#closeShort')
+  assert.equal(await page.inputValue('#qty'), '0.001')
+  console.log('Desktop UI and restart checks passed')
+} finally {
+  await reopened.close()
 }

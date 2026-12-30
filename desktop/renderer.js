@@ -21,7 +21,7 @@ let visible = true,
 const panel = guardPanel(
   chart,
   invoke,
-  () => ({ mode, asset, side, frame, busy, visible }),
+  () => ({ mode, asset, side, frame, busy, visible, ...sizeInput() }),
   redrawLevels,
 )
 function redrawLevels() {
@@ -277,6 +277,8 @@ function setState() {
     'mode',
     'price',
     'qty',
+    'sizeMode',
+    'leverage',
     'position',
     'closeLong',
     'closeShort',
@@ -285,11 +287,92 @@ function setState() {
     'sell',
   ])
     $(id).disabled = busy
+  $('setLev').disabled = busy || !mode
   $('refresh').disabled = $('lookup').disabled = busy || !mode
   $('submit').disabled = busy || !mode || !live
   $('state').textContent = live ? '实时行情' : '行情未连接'
   $('state').className = live ? 'up' : 'down'
 }
+const sizeKey = () => ['ticket.v1', mode || 'demo', asset.id].join('.')
+const sizeMode = () => ($('sizeMode').hidden ? 'base' : $('sizeMode').value)
+const sizeInput = () => ({
+  sizeMode: sizeMode(),
+  leverage: $('leverage').value,
+})
+let quantityKey,
+  sizeScope,
+  activeLeverage,
+  requestNumber = 0
+function updateSizing(perp, amount) {
+  const scope = sizeKey()
+  const changed = scope !== sizeScope
+  if (changed) {
+    sizeScope = scope
+    activeLeverage = null
+    $('leverage').value = ''
+    $('sizeMode').value = localStorage.getItem(scope + '.unit') || 'base'
+    if (!$('sizeMode').value) $('sizeMode').value = 'base'
+  }
+  $('sizeMode').hidden = !perp || closing
+  $('qtyName').hidden = !$('sizeMode').hidden
+  const kind = sizeMode()
+  const key = scope + '.' + (closing ? 'close' : amount ? 'spotAmount' : kind)
+  if (quantityKey !== key) {
+    quantityKey = key
+    $('qty').value = localStorage.getItem(key) || ''
+  }
+  $('qtyName').textContent = amount ? '金额' : '数量'
+  $('qtyUnit').textContent = amount || kind !== 'base' ? 'USDT' : asset.base
+  $('qty').placeholder =
+    kind === 'margin'
+      ? '输入保证金'
+      : kind === 'quote'
+        ? '输入名义金额'
+        : '输入委托数量'
+  $('leverageRow').hidden = kind !== 'margin'
+  $('leverage').required = kind === 'margin'
+  $('currentLev').textContent = activeLeverage
+    ? '全仓 ' + activeLeverage + '×'
+    : '全仓杠杆'
+  if (changed && perp && mode) loadSizing()
+}
+async function loadSizing() {
+  const n = ++requestNumber,
+    scope = sizeKey()
+  const result = await invoke('sizeInfo').catch(() => null)
+  if (n !== requestNumber || scope !== sizeKey() || !mode) return
+  activeLeverage = result?.leverage
+  $('currentLev').textContent = activeLeverage
+    ? '全仓 ' + activeLeverage + '×'
+    : '全仓未核实'
+  if (!$('leverage').value) $('leverage').value = activeLeverage || ''
+  panel.update()
+}
+$('sizeMode').onchange = () => {
+  localStorage.setItem(sizeKey() + '.unit', $('sizeMode').value)
+  updateTicket()
+}
+$('qty').addEventListener('input', () => {
+  const value = $('qty').value.trim()
+  if (!value) localStorage.removeItem(quantityKey)
+  else if (/^(0|[1-9]\d{0,17})(\.\d{1,18})?$/.test(value) && Number(value) > 0)
+    localStorage.setItem(quantityKey, value)
+})
+$('leverage').oninput = () => panel.update()
+$('setLev').onclick = () =>
+  act(async () => {
+    const leverage = $('leverage').value
+    requestNumber++
+    const result = await invoke('leverage', { leverage })
+    if (result.skipped) return
+    activeLeverage = result.leverage
+    $('leverage').value = activeLeverage
+    $('currentLev').textContent = '全仓 ' + activeLeverage + '×'
+    message(
+      asset.symbol + ' 全仓杠杆已核实为 ' + activeLeverage + '×，未提交订单。',
+    )
+  })
+
 function updateTicket() {
   const perp = $('venue').value === 'PERP',
     market = $('type').value === 'market'
@@ -305,9 +388,7 @@ function updateTicket() {
   $('priceLabel').hidden = market || chase
   $('price').required = !market && !chase
   $('position').hidden = $('closing').hidden = !perp
-  $('qtyName').textContent = amount ? '金额' : '数量'
-  $('qtyUnit').textContent = amount ? 'USDT' : asset.base
-  $('qty').value = ''
+  updateSizing(perp, amount)
   $('protect').hidden = !supported || closing
   panel.update()
   const prefix = chase ? '追单' : ''
@@ -590,6 +671,7 @@ $('credentials').onsubmit = (e) => {
     $('key').value = $('secret').value = $('phrase').value = ''
     try {
       const result = await invoke('connect', { keys })
+      sizeScope = null
       mode = result.mode
       $('settingsDialog').close()
       renderOrders(result.orders)
@@ -626,7 +708,8 @@ $('ticket').onsubmit = (e) => {
         postOnly: type === 'post',
         side,
         orderType: type === 'post' ? 'limit' : type,
-        qty: $('qty').value,
+        ...sizeInput(),
+        qty: $('qty').value.trim(),
         price: $('price').value,
         positionMode: $('position').value,
         reduce: closing,
@@ -640,12 +723,10 @@ $('ticket').onsubmit = (e) => {
     }
     if (chase) {
       $('activation').value = ''
-      $('qty').value = ''
       await loadOrders()
       return
     }
     if (result.skipped) return
-    $('qty').value = ''
     $('clientOid').value = result.clientOid
     message(
       result.error ||

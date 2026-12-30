@@ -395,3 +395,37 @@ dialog {
 #closing {
   margin-top: -4px;
 }
+#sizing,
+#leverageRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+#sizing label {
+  flex: 1;
+  min-width: 0;
+}
+#sizing input {
+  width: 0;
+}
+#sizeMode {
+  height: 40px;
+  max-width: 47%;
+  font-size: 12px;
+}
+#currentLev {
+  color: #ffbc6f;
+  flex: 1;
+}
+#leverage {
+  width: 70px;
+  text-align: right;
+}
+#setLev {
+  color: #99bcff;
+  background: #192840;
+}
+#ticket {
+  grid-template-columns: minmax(0, 1fr);
+}

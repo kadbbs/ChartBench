@@ -121,14 +121,32 @@
               required
             /><span>USDT</span></label
           >
-          <label
-            ><span id="qtyName">数量</span
-            ><input
-              id="qty"
-              inputmode="decimal"
-              placeholder="输入委托数量"
-              required /><span id="qtyUnit"></span
-          ></label>
+          <div id="leverageRow" hidden>
+            <span id="currentLev">全仓杠杆</span>
+            <input
+              aria-label="全仓杠杆倍数"
+              inputmode="numeric"
+              id="leverage"
+              placeholder="倍数"
+              maxlength="3"
+            /><span>×</span>
+            <button type="button" id="setLev">设置杠杆</button>
+          </div>
+          <div id="sizing">
+            <select id="sizeMode" aria-label="开仓方式" hidden>
+              <option value="base">按币数</option>
+              <option value="quote">名义金额</option>
+              <option value="margin">保证金 × 杠杆</option>
+            </select>
+            <label
+              ><span id="qtyName">数量</span
+              ><input
+                id="qty"
+                inputmode="decimal"
+                placeholder="输入委托数量"
+                required /><span id="qtyUnit"></span
+            ></label>
+          </div>
           <button type="button" id="protect" hidden></button>
           <small id="estimate" hidden></small>
           <button id="submit" type="submit" disabled>预览买入</button>

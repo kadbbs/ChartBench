@@ -174,3 +174,22 @@ test('declining native confirmation sends nothing', async () => {
   await f.task.run(async () => false, '模拟盘')
   assert.equal(f.orders.length, 0)
 })
+
+test('chase freezes USDT conversion across price changes', async () => {
+  const f = fixture(
+    ({ task, cancel, push, n, order }) => {
+      if (cancel) push('cancelled', '0.25')
+      else if (n === 1) task.book('99.7', '99.8', Date.now())
+      else push('filled', order.qty)
+    },
+    { sizeMode: 'quote', qty: '100.1', side: 'sell', reduce: false },
+  )
+  await f.run()
+  assert.deepEqual(
+    f.orders.map((x) => [x.price, x.qty]),
+    [
+      ['100.1', '1'],
+      ['99.8', '0.75'],
+    ],
+  )
+})
