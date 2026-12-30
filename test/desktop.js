@@ -106,6 +106,32 @@ try {
     await page.fill('#' + name, 'fixture')
   await page.click('#connect')
   await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  await page.click('#lock')
+  await page.waitForSelector('.tradeLocked')
+  assert.equal(await page.isDisabled('#submit'), true)
+  assert.match(
+    await page.evaluate(
+      async () =>
+        (
+          await window.pulse.trade('place', {
+            mode: 'demo',
+            id: 'BITGET:PERP:BTCUSDT',
+          })
+        ).error,
+    ),
+    /锁定/,
+  )
+  await page.click('#lock')
+  await page.click('#deskOpen')
+  await page.click('#hotkeys summary')
+  await page.press('#bind-buy', 'Alt+J')
+  await page.click('#deskClose')
+  await page.waitForSelector('#state.up')
+  await page.waitForSelector('body:not(.tradeLocked) #buy:enabled')
+  await page.focus('#deskOpen')
+  await page.keyboard.press('Alt+J')
+  assert.equal(await page.getAttribute('#buy', 'aria-pressed'), 'true')
+  await page.click('#closeLong')
   await page.fill('#qty', '0.001')
   await page.click('#submit')
   await page.waitForSelector('.order button')
@@ -183,6 +209,7 @@ try {
   await page.click('#markChoices [value=closeLong]')
   const price = (await page.innerText('#markPrice')).split(' ')[0]
   assert.equal(await page.inputValue('#markQty'), '0.001')
+  await page.waitForSelector('#markEstimate:has-text("单边手续费")')
   await page.screenshot({ path: '/tmp/pulse-mark.png' })
   await app.evaluate(() => {
     globalThis.confirmation = null
@@ -195,7 +222,20 @@ try {
   assert.equal(marked.side, 'sell')
   assert.equal(marked.reduceOnly, 'yes')
   assert.equal(await app.evaluate(() => globalThis.confirmation), null)
-  await page.click('.order button')
+  await page.waitForSelector('.tradeChip .amend')
+  const chip = await page.locator('.tradeChip .amend').first().boundingBox()
+  await page.mouse.move(chip.x + 8, chip.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(chip.x + 8, chip.y + 38, { steps: 4 })
+  await page.mouse.up()
+  await page.waitForFunction(() =>
+    document.querySelector('#message').textContent.includes('已核实改价'),
+  )
+  const edited = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.notEqual(edited.price, marked.price)
+  assert.equal(edited.orderId, marked.orderId)
+  await page.screenshot({ path: '/tmp/pulse-actions.png' })
+  await page.click('.tradeChip .cancelLine')
   await page.waitForSelector('.order', { state: 'detached' })
   await page.click('#types [value="chase"]')
   await page.fill('#qty', '0.001')
@@ -443,6 +483,13 @@ try {
     await page.fill('#' + name, 'fixture')
   await page.click('#connect')
   await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  await page.waitForSelector('.positionClose')
+  await page.click('.positionClose')
+  await page.click('#fractions button:nth-child(2)')
+  await page.waitForSelector('.order')
+  const close = await reopened.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(close.reduceOnly, 'yes')
+  assert.equal(close.qty, '0.005')
   await page.click('#keys')
   await page.waitForFunction(
     () => document.querySelector('#keys').textContent === '连接 API',
@@ -512,6 +559,8 @@ function mockBitget({ dialog }) {
           symbol: 'BTCUSDT',
           status: 'online',
           quantityPrecision: '4',
+          makerFeeRate: '0.0002',
+          takerFeeRate: '0.0006',
           pricePrecision: '1',
           minOrderQty: '0.0001',
         },
@@ -549,6 +598,11 @@ function mockBitget({ dialog }) {
       }
       globalThis.mockOrders.push(item)
       return out(item)
+    }
+    if (url.endsWith('/modify-order')) {
+      const { orderId, price } = JSON.parse(options.body)
+      globalThis.mockOrders.find((o) => o.orderId === orderId).price = price
+      return out({ orderId })
     }
     if (url.endsWith('/cancel-order')) {
       const row = globalThis.mockOrders.pop()

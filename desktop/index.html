@@ -29,7 +29,9 @@
       <div class="stat">24h 最高<b id="high">—</b></div>
       <div class="stat">24h 最低<b id="low">—</b></div>
       <div class="grow"></div>
-      <button id="deskOpen" title="工作空间与联动设置">工作空间</button>
+      <button id="lock" title="锁定手动交易，已有委托和保护任务继续运行">
+        交易锁</button
+      ><button id="deskOpen" title="工作空间与联动设置">工作空间</button>
       <button id="zen" title="切换图表专注模式">专注</button>
       <span id="environment">模拟盘 · 未连接</span
       ><button id="keys">连接 API</button>
@@ -217,6 +219,7 @@
           ><input id="markQty" inputmode="decimal" placeholder="输入数量"
         /></label>
         <small id="markNote"></small>
+        <small id="markEstimate"></small>
         <button id="markSend" disabled></button>
       </div>
     </dialog>
@@ -298,6 +301,21 @@
         </div>
       </form>
     </dialog>
+    <div id="chartStatus" role="status" hidden></div>
+    <dialog id="quickDialog">
+      <div class="heading">
+        <b id="quickTitle"></b>
+        <div class="grow"></div>
+        <button id="quickExit">✕</button>
+      </div>
+      <div class="deskBody">
+        <span id="quickNote"></span>
+        <div id="fractions" class="choice"></div>
+        <small
+          >按可平数量计算，向下取整。市价可能滑点，提交前还会核对仓位并确认。</small
+        >
+      </div>
+    </dialog>
     <dialog id="deskDialog">
       <div class="heading">
         <b>工作空间</b>
@@ -310,6 +328,14 @@
           在图表上方选分组。同色组可跨窗口联动，独立图可单独选品种。画线只同步到相同市场和品种。
         </p>
         <div id="links"></div>
+        <details id="hotkeys">
+          <summary>交易快捷键</summary>
+          <p>
+            点击输入框并按 Ctrl 或 Alt
+            加字母，退格清除。方向键只选择方向，提交键按当前下单模式执行。同向一价直接发单。
+          </p>
+          <div id="bindings"></div>
+        </details>
         <b>本窗口布局</b>
         <div class="deskRow">
           <input id="presetName" placeholder="布局名称" maxlength="32" /><button

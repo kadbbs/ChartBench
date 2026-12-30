@@ -1,3 +1,4 @@
+import { shortcuts } from './shortcuts.js'
 import { indicatorPanel } from '../web/indicators.js'
 import { guardPanel } from './guard-ui.js'
 import { workspace, observer } from './workspace.js'
@@ -6,6 +7,7 @@ const api = window.pulse
 document.body.classList.toggle('observer', observer)
 if (observer) document.title = 'Pulse · 只读观察窗口'
 const chart = workspace({
+  dispatch: lineAction,
   locked: () => busy || !!marked || !!document.querySelector('dialog[open]'),
   instrument: (id) => instruments.find((item) => item.id === id),
   focus(f, id) {
@@ -107,18 +109,22 @@ function warn(text) {
 }
 api.account?.((data) => {
   if (!mode) return
+  if (data.pnl?.symbol === asset.symbol) {
+    const entry = current.find(
+      (x) => x.field === 'position' && x.row.posSide === data.pnl.posSide,
+    )
+    if (entry) {
+      entry.title = entry.base + ' · 浮盈亏 ' + data.pnl.value + ' USDT'
+      redrawLevels()
+    }
+  }
   if (data.watch === watch && orderType === 'join') {
     const key = side === 'buy' ? 'bid' : 'ask'
     const changed = best?.[key] !== data.book?.[key]
     best = data.book
     if (changed) {
       renderBest()
-      if (
-        !busy &&
-        $('qty').value &&
-        (sizeMode() !== 'base' || panel.selected())
-      )
-        panel.update()
+      if (!busy && $('qty').value) panel.update()
     }
   }
   if (data.manual && data.manual.clientOid === manual?.clientOid) {
@@ -145,12 +151,24 @@ function renderDetails(positions = [], strategies = []) {
       ' · 浮盈亏 ' +
       (row.unrealisedPnl ?? '—') +
       ' USDT'
+    const btn = document.createElement('button')
+    btn.textContent = '平仓'
+    btn.className = 'positionClose'
+    btn.onclick = () => quick(row)
+    line.append(btn)
     box.prepend(line)
     if (+row.avgPrice > 0)
       current.push({
         key: 'position' + row.posSide,
+        row,
+        field: 'position',
+        base: title,
         price: row.avgPrice,
-        title,
+        title:
+          title +
+          (row.unrealisedPnl != null
+            ? ' · 浮盈亏 ' + row.unrealisedPnl + ' USDT'
+            : ''),
         color: '#65a3ff',
         lineStyle: 0,
       })
@@ -190,6 +208,8 @@ function renderDetails(positions = [], strategies = []) {
       labels.push(title + ' @ ' + row[key])
       current.push({
         key: key + row.orderId,
+        row,
+        field: key,
         price: row[key],
         title,
         color,
@@ -216,7 +236,17 @@ function renderDetails(positions = [], strategies = []) {
   redrawLevels()
 }
 
+let statusTimer
 const message = (text, error = false) => {
+  if (document.body.classList.contains('zen')) {
+    const status = $('chartStatus')
+    status.textContent = text
+    status.hidden = false
+    clearTimeout(statusTimer)
+    statusTimer = setTimeout(() => {
+      status.hidden = true
+    }, 5500)
+  }
   $('message').textContent = text
   $('message').classList.toggle('error', error)
 }
@@ -332,7 +362,125 @@ api.progress?.((d) => {
 $('stop').onclick = () =>
   invoke('stop').catch((err) => message(err.message, true))
 
+let tradeLocked = false
+function showLock() {
+  $('lock').textContent = tradeLocked ? '已锁定' : '交易锁'
+  $('lock').setAttribute('aria-pressed', String(tradeLocked))
+  document.body.classList.toggle('tradeLocked', tradeLocked)
+}
+function lockTrading(enabled) {
+  return act(async () => {
+    tradeLocked = await invoke('lock', { enabled })
+    showLock()
+    localStorage.setItem('trade.locked', String(tradeLocked))
+    message(
+      tradeLocked
+        ? '手动交易已锁定。已有委托和保护任务继续运行。'
+        : '手动交易已解锁',
+    )
+  })
+}
+$('lock').onclick = () => lockTrading(!tradeLocked)
+if (!observer)
+  shortcuts((id) => {
+    if (!asset || busy || marked) return
+    if (id === 'lock') {
+      if (!tradeLocked) lockTrading(true)
+      return
+    }
+    if (tradeLocked || !mode || !live) return
+    if (id === 'submit') {
+      if (!$('submit').disabled && !document.body.classList.contains('zen'))
+        $('ticket').requestSubmit($('submit'))
+    } else if (
+      Object.hasOwn(intents, id) &&
+      (!intents[id][1] || $('venue').value === 'PERP')
+    )
+      $(id).click()
+  })
+$('quickExit').onclick = () => $('quickDialog').close()
+function quick(row) {
+  if (busy || tradeLocked || !mode || !live) return
+  $('quickTitle').textContent =
+    asset.symbol + (row.posSide === 'long' ? ' · 市价平多' : ' · 市价平空')
+  $('quickNote').textContent =
+    '可平 ' +
+    row.available +
+    ' ' +
+    asset.base +
+    ' · ' +
+    (mode === 'live' ? '实盘' : '模拟盘')
+  $('fractions').replaceChildren()
+  for (const percent of [25, 50, 75, 100]) {
+    const b = document.createElement('button')
+    b.textContent = percent + '%'
+    b.onclick = () => {
+      $('quickDialog').close()
+      if (!live || tradeLocked || !mode) return
+      act(async () => {
+        try {
+          const r = await invoke('quickClose', {
+            posSide: row.posSide,
+            available: row.available,
+            avgPrice: row.avgPrice,
+            percent,
+          })
+          if (r.skipped) return
+          manual = null
+          $('clientOid').value = r.clientOid
+          $('lookupRow').open = !!r.error
+          message(
+            r.error || '已提交市价平仓，请核对成交和剩余保护单',
+            !!r.error,
+          )
+        } finally {
+          await loadOrders()
+        }
+      })
+    }
+    $('fractions').append(b)
+  }
+  $('quickDialog').showModal()
+}
+function lineAction(type, item, price) {
+  if (
+    busy ||
+    tradeLocked ||
+    !mode ||
+    !current.some((x) => x.key === item.key && x.price === item.price)
+  )
+    return
+  if (type === 'close') return quick(item.row)
+  const action =
+    type === 'amend'
+      ? 'amend'
+      : item.field === 'price'
+        ? 'cancel'
+        : 'cancelProtection'
+  act(async () => {
+    try {
+      const result = await invoke(action, {
+        orderId: item.row.orderId,
+        previous: item.price,
+        field: item.field,
+        price,
+      })
+      if (result.skipped) return
+      if (action !== 'amend') message('已请求撤单，请核对当前委托')
+      else
+        message(
+          result.verified
+            ? '已核实改价至 ' + price
+            : '改价结果待核实，请刷新查看，勿重复提交',
+          !result.verified,
+        )
+    } finally {
+      await loadOrders()
+    }
+  })
+}
 function setState() {
+  $('lock').disabled = busy
   $('environment').textContent = observer
     ? '只读观察窗口'
     : mode === 'live'
@@ -373,7 +521,7 @@ function setState() {
   ])
     $(id).disabled = busy
   for (const button of typeButtons) button.disabled = busy
-  $('setLev').disabled = busy || !mode
+  $('setLev').disabled = busy || !mode || tradeLocked
   $('refresh').disabled = $('lookup').disabled = busy || !mode
   updateSubmit()
   if (marked) markState()
@@ -462,7 +610,7 @@ $('setLev').onclick = () =>
 
 function updateSubmit() {
   $('submit').disabled =
-    busy || !mode || !live || (orderType === 'join' && !best)
+    tradeLocked || busy || !mode || !live || (orderType === 'join' && !best)
 }
 function renderBest() {
   const buy = side === 'buy'
@@ -557,6 +705,27 @@ const markDialog = $('markDialog')
 function markState() {
   $('markSend').disabled = !mode || !live || busy || !$('markQty').value.trim()
 }
+let estimateRevision = 0
+async function markEstimate() {
+  const revision = ++estimateRevision
+  const label = $('markEstimate')
+  label.textContent = ''
+  const qty = $('markQty').value.trim()
+  if (!mode || !qty || !marked || $('venue').value !== 'PERP') return
+  const result = await invoke('preview', {
+    ...marked,
+    qty,
+    frame,
+    orderType: 'chart',
+    positionMode: $('position').value,
+  }).catch(() => null)
+  if (revision !== estimateRevision || !markDialog.open || !result?.estimate)
+    return
+  label.textContent = result.estimate
+  if (markDialog.getBoundingClientRect().bottom > innerHeight - 8)
+    markDialog.style.top =
+      Math.max(6, innerHeight - markDialog.offsetHeight - 8) + 'px'
+}
 function markIntent(id) {
   const [direction, reduce, title] = intents[id]
   const perp = $('venue').value === 'PERP'
@@ -606,10 +775,11 @@ function markIntent(id) {
     (perp ? title : direction === 'buy' ? '买入' : '卖出')
   $('markSend').classList.toggle('red', direction === 'sell')
   markState()
+  markEstimate()
 }
 $('grid').addEventListener('contextmenu', (e) => {
   e.preventDefault()
-  if (observer || busy || !asset || marked || !live) return
+  if (observer || tradeLocked || busy || !asset || marked || !live) return
   const pane = chart.active()
   if (!pane.plot.contains(e.target)) return
   const rect = pane.plot.getBoundingClientRect()
@@ -643,7 +813,10 @@ $('grid').addEventListener('contextmenu', (e) => {
   markDialog.style.top =
     Math.max(6, Math.min(e.clientY + 10, innerHeight - h - 8)) + 'px'
 })
-$('markQty').oninput = markState
+$('markQty').oninput = () => {
+  markState()
+  markEstimate()
+}
 $('markClose').onclick = () => markDialog.close()
 markDialog.onclick = (e) => {
   if (e.target === markDialog) markDialog.close()
@@ -780,6 +953,8 @@ function renderOrders(rows) {
     .filter((r) => +r.price > 0)
     .map((r) => ({
       key: 'order' + r.orderId,
+      row: r,
+      field: 'price',
       price: r.price,
       clientOid: r.clientOid,
       title:
@@ -993,7 +1168,7 @@ $('ticket').addEventListener('keydown', (e) => {
 })
 $('ticket').onsubmit = (e) => {
   e.preventDefault()
-  if (!mode || !live) return
+  if (tradeLocked || !mode || !live) return
   act(async () => {
     const type = orderType
     const chase = type === 'chase'
@@ -1105,5 +1280,7 @@ async function start() {
     $('venue').value = restored.id.split(':')[1]
   }
   choose()
+  if (!observer && localStorage.getItem('trade.locked') === 'true')
+    await lockTrading(true)
 }
 start()

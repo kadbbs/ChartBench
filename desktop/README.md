@@ -51,6 +51,22 @@ Windows、macOS 和 Linux 共用一套 Electron 客户端。行情引擎和 Bitg
 
 ![模拟平多示例](../docs/pulse-mark.png)
 
+## 图上管理委托和仓位
+
+![模拟账户图上改价和按比例平仓入口](../docs/pulse-actions.png)
+
+在主窗口显示交易线后，可以直接操作当前品种。副屏只读，也会显示共享的持仓浮盈亏。浮盈亏取自账户快照及私有持仓推送，更新频率取决于交易所。
+
+- 拖动「买 · 改价」「卖 · 改价」「止盈」或「止损」，松开后核对新旧价格，按 Esc 放弃拖动。普通限价单只修改剩余部分的价格。联动保护的开仓单不支持直接改价。普通限价可能立即成交。
+- 止盈止损改动的是触发价。保留另一侧保护、原触发依据和执行方式，限价执行价也保持原值。请核实触发价与执行价的关系。追踪止盈不支持拖动。**点击保护线的 × 并确认会撤掉整张策略单，包括配对的另一侧保护。**
+- 在持仓线或持仓列表点「平仓」，选择可平数量的 25%、50%、75% 或 100%，按数量步长向下取整。确认后按市价平仓，单向持仓只减仓。已被挂单占用的数量不包含在内。平仓后请核对剩余委托及保护数量。
+- 主进程在确认后重新检查委托或仓位，发现相关字段改变会中止操作。检查与交易所执行之间仍可能成交。改价后若无法核实结果，请刷新并核对交易所记录。
+- 永续委托使用可用的合约费率估算单边手续费。单一止盈目标和止损可显示毛盈亏及盈亏比，未计滑点、资金费用及个人费率优惠。
+
+「工作空间」中的「交易快捷键」默认留空。点击输入框并按 Ctrl 或 Alt 加字母，可叠加 Shift，用退格键清除。方向键位只选择方向。「提交当前委托」沿用下单区规则，**手动同向一价会直接发单**。编辑输入框、弹窗和按键重复期间不会触发。
+
+点「交易锁」或使用锁定快捷键，禁止手动发单、改价、撤单、平仓和设置杠杆。锁定状态在本机保留，点击「已锁定」解锁。进行中的追单需要先停止。锁定不会撤掉已有委托，也不会停止已运行的保护任务。
+
 ## 手动同向一价
 
 在下单区选择方向，再选「同向一价」。开多、平空和现货买入跟随买一，开空、平多和现货卖出跟随卖一。价格来自所连交易环境的盘口推送，模拟盘可能与图表旁的公开订单簿不同。行情过期时暂停提交。
@@ -157,5 +173,6 @@ git push origin refs/tags/v1.2.3-rc.1
 ## 接口与边界
 
 - [Bitget UTA 签名](https://www.bitget.com/docs/uta/rest-api) 和 [模拟交易](https://www.bitget.com/docs/uta/demo-trading/rest-api)
+- [普通委托改价](https://www.bitget.com/legacy-docs/uta/trade/Modify-Order)、[止盈止损改价](https://www.bitget.com/legacy-docs/uta/strategy/Modify-Strategy-Order)
 - [下单](https://www.bitget.com/legacy-docs/uta/trade/Place-Order)、[未成交委托](https://www.bitget.com/legacy-docs/uta/trade/Get-Order-Pending)、[查单](https://www.bitget.com/legacy-docs/uta/trade/Get-Order-Details)、[撤单](https://www.bitget.com/legacy-docs/uta/trade/Cancel-Order)
 - 图表使用 [TradingView Lightweight Charts™](https://www.tradingview.com/) Copyright (c) 2026 TradingView, Inc.，Apache-2.0。

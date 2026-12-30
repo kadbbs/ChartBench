@@ -31,7 +31,13 @@ const colors = {
 }
 const clock = (t) =>
   new Date((t + 28800) * 1000).toISOString().slice(0, 16).replace('T', ' ')
-export function graph({ elements, visibilityKey, onCursor, onShapes } = {}) {
+export function graph({
+  elements,
+  visibilityKey,
+  onCursor,
+  onShapes,
+  geometry,
+} = {}) {
   const el = (id) => (elements ? elements[id] : document.getElementById(id))
   const chart = createChart(el('chart'), {
     autoSize: true,
@@ -259,6 +265,7 @@ export function graph({ elements, visibilityKey, onCursor, onShapes } = {}) {
     }
     if (!hover || hover.time === head.time) text(head)
     if (shapes.length) paint()
+    else geometry?.()
     if (rows.size > 1200) {
       const keep = Array.from(rows.values()).slice(-600)
       apply(keep, true)
@@ -293,6 +300,7 @@ export function graph({ elements, visibilityKey, onCursor, onShapes } = {}) {
     }
   }
   function paint() {
+    geometry?.()
     if (hidden || (!shapes.length && !preview)) {
       svg.replaceChildren()
       return
@@ -430,9 +438,11 @@ export function graph({ elements, visibilityKey, onCursor, onShapes } = {}) {
   ts.subscribeVisibleLogicalRangeChange(paint)
   el('plot').addEventListener('pointermove', () => {
     if (shapes.length) requestAnimationFrame(paint)
+    else geometry?.()
   })
   el('plot').addEventListener('wheel', () => {
     if (shapes.length) requestAnimationFrame(paint)
+    else geometry?.()
   })
   select(0)
   const tradeLines = new Map()

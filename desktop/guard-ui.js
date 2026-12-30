@@ -178,6 +178,7 @@ export function guardPanel(chart, invoke, context, redraw) {
     $('estimate').hidden = true
     const {
       busy,
+      mode,
       frame,
       side,
       sizeMode,
@@ -186,7 +187,12 @@ export function guardPanel(chart, invoke, context, redraw) {
       orderType,
       bestPrice,
     } = context()
-    if ((!p && sizeMode === 'base') || busy || !$('qty').value) return
+    if (
+      (!p && sizeMode === 'base' && (!mode || asset.feed !== 'BITGET:PERP')) ||
+      busy ||
+      !$('qty').value
+    )
+      return
     const price =
       orderType === 'join'
         ? bestPrice
@@ -195,7 +201,8 @@ export function guardPanel(chart, invoke, context, redraw) {
           : ''
     if (!price && ['limit', 'post', 'join'].includes(orderType)) return
     try {
-      const { tp, sl, targets, quantity } = await invoke('preview', {
+      const { tp, sl, targets, quantity, estimate } = await invoke('preview', {
+        orderType,
         sizeMode,
         leverage,
         side,
@@ -225,7 +232,7 @@ export function guardPanel(chart, invoke, context, redraw) {
       $('estimate').textContent = [
         sizeMode !== 'base' ? '预估 ' + quantity + ' ' + asset.base : '',
         p ? '可拖动预设线' : '',
-        '以确认框为准',
+        estimate,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -233,7 +240,7 @@ export function guardPanel(chart, invoke, context, redraw) {
     } catch (err) {
       if (n === seq) $('estimate').textContent = err.message
     }
-    if (n === seq) $('estimate').hidden = false
+    if (n === seq) $('estimate').hidden = !$('estimate').textContent
   }
   $('qty').oninput = $('price').oninput = update
   const plot = $('grid')
@@ -245,6 +252,7 @@ export function guardPanel(chart, invoke, context, redraw) {
         context().busy ||
         !context().visible ||
         e.button !== 0 ||
+        e.target.closest('.tradeChip') ||
         e.target.closest('.pane-draw') ||
         !chart.active().plot.contains(e.target)
       )

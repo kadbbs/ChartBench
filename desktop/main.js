@@ -17,7 +17,13 @@ import { Engine } from '../market/engine.js'
 import { Gateway } from '../gateway.js'
 import { Protection, atr14, protectionPlan } from './protection.js'
 import { Chase } from './chase.js'
-import { Trading, categories, openingSize, accountLeverage } from './trading.js'
+import {
+  Trading,
+  categories,
+  openingSize,
+  accountLeverage,
+  estimates,
+} from './trading.js'
 
 const instruments = new Map(),
   markets = new Map(),
@@ -80,7 +86,11 @@ const trading = new Trading(markets, async (message, detail) => {
       '返回',
       message.endsWith('调整杠杆')
         ? '确认调整杠杆'
-        : '确认' + (message.endsWith('撤单') ? '撤单' : '下单'),
+        : message.endsWith('改价')
+          ? '确认改价'
+          : message.endsWith('平仓')
+            ? '确认市价平仓'
+            : '确认' + (message.endsWith('撤单') ? '撤单' : '下单'),
     ],
     defaultId: 0,
     cancelId: 0,
@@ -106,6 +116,7 @@ ipcMain.handle('market', (e, routes, revision) => {
     throw Error('品种或周期无效')
   const previous = streamsByWindow.get(e.sender)
   const streams = []
+  streams.activeId = routes[0].id
   streamsByWindow.set(e.sender, streams)
   const unique = new Set()
   for (const { id, frame } of routes) {
@@ -124,12 +135,10 @@ ipcMain.handle('market', (e, routes, revision) => {
       },
     })
     streams.push(stream)
-    gateways
-      .get(id)
-      .join(stream, id, frame, {
-        barsOnly: streams.length > 1,
-        details: !monitors.has(e.sender),
-      })
+    gateways.get(id).join(stream, id, frame, {
+      barsOnly: streams.length > 1,
+      details: !monitors.has(e.sender),
+    })
   }
   for (const old of previous || []) old.emit('close')
 })
@@ -150,9 +159,30 @@ function openViewer(slot) {
   sender.on('render-process-gone', () => detach(sender))
   viewer.loadURL(page + '?monitor=' + slot)
 }
+let locked = false
+const mutations = new Set([
+  'amend',
+  'quickClose',
+  'place',
+  'chase',
+  'leverage',
+  'cancel',
+  'cancelProtection',
+])
 ipcMain.handle('trade', async (e, action, data) => {
   verify(e)
   try {
+    if (action === 'lock') {
+      if (trading.busy || task) throw Error('请先结束当前操作')
+      locked = data.enabled === true
+      return { value: locked }
+    }
+    if (locked && mutations.has(action)) throw Error('交易已锁定')
+    if (
+      mutations.has(action) &&
+      data.id !== streamsByWindow.get(e.sender)?.activeId
+    )
+      throw Error('交易品种已变化，请重新选择')
     if (action === 'savedKeys') return { value: credentials.status() }
     if (action === 'forgetKeys') {
       if (trading.account || trading.busy) throw Error('请先断开账户')
@@ -204,13 +234,23 @@ ipcMain.handle('trade', async (e, action, data) => {
       }
       const sized = openingSize(market, data, spec, price)
       const quantity = sized.input.qty
-      if (!data.protection) return { value: { quantity, targets: [] } }
+      const estimate = (tp, sl) =>
+        estimates(price, quantity, spec, data.side, tp, sl, data.orderType)
+      if (!data.protection)
+        return { value: { quantity, targets: [], estimate: estimate() } }
       const plan = protectionPlan(market, sized.input, spec, price, () =>
         atr14(state.groups.get(data.frame)?.series.rows),
       )
       return {
         value: {
           quantity,
+          estimate: estimate(
+            plan.preset.takeProfit ||
+              (plan.levels.length === 1 && plan.levels[0].share === 100
+                ? plan.levels[0].price
+                : null),
+            plan.preset.stopLoss,
+          ),
           tp: plan.preset.takeProfit,
           sl: plan.preset.stopLoss,
           targets: plan.levels.map((x) => x.price),
@@ -227,8 +267,10 @@ ipcMain.handle('trade', async (e, action, data) => {
           .snapshot(market)
           .catch((err) => ({ warning: '持仓或保护单不可用 · ' + err.message })),
       ])
-      for (const order of orders)
+      for (const order of orders) {
         order.makerTarget = a.guard.exits.has(order.clientOid)
+        order.protectedEntry = a.guard.entries.has(order.clientOid)
+      }
       const audit = detail.positions ? a.guard.audit(market, detail) : undefined
       return { value: { orders, ...detail, audit } }
     }

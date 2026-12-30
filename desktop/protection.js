@@ -309,6 +309,22 @@ export class Protection {
     ])
     return { positions, strategies }
   }
+  recordAmend(row, field, price) {
+    for (const p of this.plans) {
+      if (
+        p.market.symbol !== row.symbol ||
+        !p.filled ||
+        p.cleaning ||
+        !p.preset[field]
+      )
+        continue
+      const side = p.direction === 1n ? 'long' : 'short'
+      if (row.posSide && row.posSide !== side) continue
+      if (row.side && row.side !== (side === 'long' ? 'sell' : 'buy')) continue
+      if (decimal(row[field]) === decimal(p.preset[field]))
+        p.preset[field] = price
+    }
+  }
   audit(market, { positions, strategies }) {
     for (const p of this.plans) {
       if (
@@ -444,6 +460,14 @@ export class Protection {
       return
     }
     if (topic === 'position') {
+      if (Number.isFinite(Number(row.unrealisedPnl)))
+        this.notify({
+          pnl: {
+            symbol: row.symbol,
+            posSide: row.posSide,
+            value: row.unrealisedPnl,
+          },
+        })
       for (const p of this.plans) {
         if (
           p.market.symbol !== row.symbol ||

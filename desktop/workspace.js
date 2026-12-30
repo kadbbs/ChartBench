@@ -1,3 +1,4 @@
+import { lineControls } from './line-controls.js'
 import { graph } from '../web/chart.js'
 
 const $ = (id) => document.getElementById(id)
@@ -30,7 +31,7 @@ function save(name, value) {
 }
 
 // The active pane alone controls the order ticket.
-export function workspace({ focus, subscribe, locked, instrument }) {
+export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
   const grid = $('grid')
   const template = $('plot').cloneNode(true)
   const panes = []
@@ -326,8 +327,13 @@ export function workspace({ focus, subscribe, locked, instrument }) {
     plot.dataset.index = i
     const pane = { plot, tools, elements }
     panes.push(pane)
+    if (!observer)
+      pane.controls = lineControls(pane, (...args) => {
+        if (active() === pane && pane.id === asset.id) dispatch(...args)
+      })
     pane.chart = graph({
       elements,
+      geometry: pane.controls?.position,
       visibilityKey: !slot && !i ? undefined : key + '.ind.' + i,
       onCursor: (time) => cursor(pane, time),
       onShapes: (items) => drawShapes(i, items),
@@ -378,6 +384,13 @@ export function workspace({ focus, subscribe, locked, instrument }) {
     focus(frames[selected], ids[selected])
     remember()
   }
+  function showLevels() {
+    for (const p of views()) {
+      const items = p.id === asset?.id ? levels : []
+      p.chart.levels(items)
+      p.controls?.render(items)
+    }
+  }
   function sync(next) {
     if (!asset) {
       for (const i of ids.keys()) if (!instrument(ids[i])) ids[i] = next.id
@@ -399,6 +412,7 @@ export function workspace({ focus, subscribe, locked, instrument }) {
       p.queue = null
       p.frame = f
       p.id = item.id
+      p.precision = item.precision
       p.plot.dataset.symbol = item.id
       p.plot.dataset.frame = f
       p.chart.change(item.symbol, label(f), item.precision, durations[f])
@@ -406,7 +420,7 @@ export function workspace({ focus, subscribe, locked, instrument }) {
     }
     pending.clear()
     display()
-    for (const p of views()) p.chart.levels(p.id === asset.id ? levels : [])
+    showLevels()
     subscribe(
       [active(), ...views().filter((p) => p !== active())].map(
         ({ id, frame }) => ({ id, frame }),
@@ -492,7 +506,7 @@ export function workspace({ focus, subscribe, locked, instrument }) {
     remember,
     levels(next) {
       levels = next
-      for (const p of views()) p.chart.levels(p.id === asset?.id ? next : [])
+      showLevels()
     },
     priceForY: (y) => active().chart.priceForY(y),
     yForPrice: (y) => active().chart.yForPrice(y),

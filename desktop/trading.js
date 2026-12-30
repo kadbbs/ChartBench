@@ -135,6 +135,7 @@ function summary(row) {
     cumExecQty,
     cancelReason,
     posSide,
+    timeInForce,
     reduceOnly,
   } = row
   return {
@@ -150,6 +151,7 @@ function summary(row) {
     cumExecQty,
     cancelReason,
     posSide,
+    timeInForce,
     reduceOnly,
   }
 }
@@ -401,6 +403,181 @@ async function changeLeverage(account, market, input, confirm, env) {
   return { leverage: next }
 }
 
+// Retain the original order identity. Never reconstruct an order from a stale book snapshot.
+const fieldsFor = {
+  price: [
+    'orderType',
+    'side',
+    'posSide',
+    'qty',
+    'cumExecQty',
+    'timeInForce',
+    'reduceOnly',
+    'price',
+  ],
+  protection: [
+    'side',
+    'posSide',
+    'type',
+    'tpslMode',
+    'qty',
+    'takeProfit',
+    'stopLoss',
+    'tpTriggerBy',
+    'slTriggerBy',
+    'tpOrderType',
+    'slOrderType',
+    'tpLimitPrice',
+    'slLimitPrice',
+  ],
+}
+async function amend(a, market, data, confirm, env, stillActive) {
+  const { orderId, field, price } = data
+  const ordinary = field === 'price'
+  if (!orderId || !['price', 'takeProfit', 'stopLoss'].includes(field))
+    throw Error('无效改价')
+  const spec = await a.rules(market)
+  const target = decimal(price, Number(spec.pricePrecision))
+  if (!target) throw Error('价格必须大于零')
+  checkStep(target, spec.priceMultiplier)
+  const fetchRow = async () => {
+    const list = ordinary
+      ? await a.pending(market)
+      : await a.guard.strategies(market)
+    return list.find(
+      (r) =>
+        r.orderId === orderId &&
+        r.symbol === market.symbol &&
+        r.category?.toUpperCase() === market.category,
+    )
+  }
+  const row = await fetchRow()
+  if (
+    !row ||
+    !row[field] ||
+    !decimal(row[field]) ||
+    decimal(row[field]) !== decimal(data.previous)
+  )
+    throw Error('原价已变化或委托已结束，请刷新')
+  if (target === decimal(row[field])) throw Error('价格未变化')
+  const body = { orderId }
+  let note
+  if (ordinary) {
+    if (
+      row.orderType !== 'limit' ||
+      decimal(row.qty) <= decimal(row.cumExecQty || '0')
+    )
+      throw Error('当前委托不可改价')
+    if (a.guard?.entries?.has(row.clientOid))
+      throw Error('带联动保护的开仓单请先核对保护价，禁止直接改价')
+    Object.assign(body, market, { price, autoCancel: 'no', pxAmendType: 'no' })
+    note =
+      (row.side === 'buy' ? '买入' : '卖出') +
+      ' · 委托 ' +
+      row.qty +
+      ' · 已成交 ' +
+      (row.cumExecQty || '0') +
+      '\n只改未成交部分的价格。普通限价可能立即成交。'
+  } else {
+    if (
+      market.category !== categories.PERP ||
+      (row.type && row.type !== 'tpsl') ||
+      !row.qty ||
+      (!decimal(row.qty) && row.tpslMode !== 'full')
+    )
+      throw Error('保护单类型或数量无法核实')
+    body.qty = row.qty
+    for (const [name, prefix] of [
+      ['takeProfit', 'tp'],
+      ['stopLoss', 'sl'],
+    ]) {
+      if (!row[name] || !decimal(row[name])) continue
+      const trigger = prefix + 'TriggerBy',
+        type = prefix + 'OrderType',
+        limit = prefix + 'LimitPrice'
+      if (
+        !['mark', 'market'].includes(row[trigger]) ||
+        !['limit', 'market'].includes(row[type])
+      )
+        throw Error('保护单参数不完整，请刷新')
+      Object.assign(body, {
+        [name]: name === field ? price : row[name],
+        [trigger]: row[trigger],
+        [type]: row[type],
+      })
+      if (row[type] === 'limit') {
+        if (!decimal(row[limit])) throw Error('保护单执行价无效')
+        body[limit] = row[limit]
+      }
+    }
+    note =
+      (field === 'takeProfit' ? '止盈' : '止损') +
+      '触发价 · ' +
+      (row.tpslMode === 'full' ? '全部仓位' : row.qty) +
+      '\n保留原执行方式和限价。检查触发方向，价格变化可能导致立即触发。'
+  }
+  const request = ordinary ? 'modify-order' : 'modify-strategy-order'
+  if (
+    !(await confirm(
+      env + ' · 确认改价',
+      [market.symbol, note, row[field] + ' → ' + price + ' USDT', orderId].join(
+        '\n',
+      ),
+    ))
+  )
+    return { skipped: true }
+  const current = await fetchRow()
+  const fields = ordinary ? fieldsFor.price : fieldsFor.protection
+  if (!stillActive() || !current || fields.some((k) => current[k] !== row[k]))
+    throw Error('确认期间委托发生变化，未提交改价，请刷新')
+  await a.call('POST', '/api/v3/trade/' + request, body)
+  const updated = await fetchRow().catch(() => null)
+  const verified = !!updated?.[field] && decimal(updated[field]) === target
+  if (verified && !ordinary) a.guard.recordAmend?.(row, field, price)
+  return { orderId, verified }
+}
+
+export function closeFraction(row, percent, spec) {
+  if (![25, 50, 75, 100].includes(percent)) throw Error('不支持的平仓比例')
+  const available = decimal(row.available)
+  if (!available || available > decimal(row.total)) throw Error('可平仓位无效')
+  const step = spec.quantityMultiplier
+    ? decimal(spec.quantityMultiplier)
+    : 10n ** BigInt(18 - Number(spec.quantityPrecision))
+  if (!step) throw Error('无法读取数量步长')
+  const size = ((available * BigInt(percent)) / 100n / step) * step
+  if (!size) throw Error('可平数量不足一个步长')
+  return quantityString(size)
+}
+
+export function estimates(price, qty, spec, side, tp, sl, kind) {
+  const x = Number(price),
+    q = Number(qty)
+  if (!(x > 0 && q > 0)) return ''
+  const direction = side === 'buy' ? 1 : -1
+  const parts = []
+  const maker = Number(spec.makerFeeRate),
+    taker = Number(spec.takerFeeRate)
+  const fees =
+    kind === 'market'
+      ? [taker]
+      : ['join', 'post', 'chart'].includes(kind)
+        ? [maker]
+        : [maker, taker]
+  if (fees.every(Number.isFinite))
+    parts.push(
+      '单边手续费约 ' +
+        [...new Set(fees.map((f) => (f * x * q).toFixed(4)))].join(' / '),
+    )
+  const gain = (Number(tp) - x) * direction * q,
+    loss = (x - Number(sl)) * direction * q
+  if (gain > 0 && tp) parts.push('目标毛利 +' + gain.toFixed(2))
+  if (loss > 0 && sl) parts.push('止损 -' + loss.toFixed(2))
+  if (gain > 0 && loss > 0 && tp && sl)
+    parts.push('盈亏比 ' + (gain / loss).toFixed(2) + '∶1')
+  return parts.length ? '估算 USDT · ' + parts.join(' · ') : ''
+}
+
 export class Trading {
   constructor(markets, confirm, create = (keys) => new BitgetAccount(keys)) {
     this.markets = markets
@@ -432,6 +609,89 @@ export class Trading {
       if (action === 'pending') return a.pending(market)
       if (action === 'lookup') return a.lookup(data.clientOid)
       const env = a.mode === 'live' ? '实盘 · 真实资金' : '模拟盘'
+      if (action === 'amend')
+        return await amend(
+          a,
+          market,
+          data,
+          this.confirm,
+          env,
+          () => this.account === a,
+        )
+      if (action === 'quickClose') {
+        const { percent, posSide } = data
+        if (
+          market.category !== categories.PERP ||
+          !['long', 'short'].includes(posSide)
+        )
+          throw Error('仅限永续仓位')
+        const position = async () =>
+          (await a.guard.positions(market)).find((p) => p.posSide === posSide)
+        const spec = await a.rules(market)
+        const pos = await position()
+        if (
+          !pos ||
+          pos.available !== data.available ||
+          pos.avgPrice !== data.avgPrice
+        )
+          throw Error('仓位已变化，请刷新')
+        const qty = closeFraction(pos, percent, spec)
+        if (!['one_way_mode', 'hedge_mode'].includes(pos.holdMode))
+          throw Error('持仓模式无法核实')
+        const order = orderDraft(
+          market,
+          {
+            side: posSide === 'long' ? 'sell' : 'buy',
+            positionMode: pos.holdMode === 'one_way_mode' ? 'one' : 'hedge',
+            reduce: true,
+            orderType: 'market',
+            qty,
+          },
+          spec,
+        )
+        const fee = estimates(
+          pos.markPrice || pos.avgPrice,
+          qty,
+          spec,
+          order.side,
+          null,
+          null,
+          'market',
+        )
+        if (
+          !(await this.confirm(
+            env + ' · 确认市价平仓',
+            describe(order) +
+              '\n可平数量 ' +
+              pos.available +
+              ' × ' +
+              percent +
+              '%\n' +
+              fee +
+              '\n请核对剩余挂单及止盈止损。',
+          ))
+        )
+          return { skipped: true }
+        const again = await position()
+        if (
+          this.account !== a ||
+          !again ||
+          ['available', 'total', 'avgPrice', 'holdMode', 'positionId'].some(
+            (k) => pos[k] !== again[k],
+          )
+        )
+          throw Error('仓位已变化，未平仓，请刷新')
+        try {
+          const result = await a.call(
+            'POST',
+            '/api/v3/trade/place-order',
+            order,
+          )
+          return { orderId: result?.orderId, clientOid: order.clientOid }
+        } catch (err) {
+          return { clientOid: order.clientOid, error: err.message }
+        }
+      }
       if (action === 'leverage')
         return changeLeverage(a, market, data, this.confirm, env)
       if (action === 'place') {
@@ -536,6 +796,15 @@ export class Trading {
           ))
         )
           return { skipped: true }
+        const current = (await a.guard.strategies(market)).find(
+          (x) => x.orderId === row.orderId,
+        )
+        if (
+          a !== this.account ||
+          !current ||
+          fieldsFor.protection.some((k) => current[k] !== row[k])
+        )
+          throw Error('确认期间委托发生变化，未提交撤单，请刷新')
         await a.call('POST', '/api/v3/trade/cancel-strategy-order', {
           orderId: row.orderId,
         })
@@ -553,6 +822,15 @@ export class Trading {
           ))
         )
           return { skipped: true }
+        const current = (await a.pending(market)).find(
+          (x) => x.orderId === order.orderId,
+        )
+        if (
+          a !== this.account ||
+          !current ||
+          fieldsFor.price.some((k) => current[k] !== order[k])
+        )
+          throw Error('确认期间委托发生变化，未提交撤单，请刷新')
         await a.call('POST', '/api/v3/trade/cancel-order', {
           category: market.category,
           orderId: order.orderId,
