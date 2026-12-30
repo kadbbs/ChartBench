@@ -331,7 +331,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     panes.push(pane)
     if (!observer)
       pane.controls = lineControls(pane, (...args) => {
-        if (active() === pane && pane.id === asset.id) dispatch(...args)
+        if (active() === pane && pane.id === asset.id) return dispatch(...args)
       })
     pane.chart = graph({
       elements,

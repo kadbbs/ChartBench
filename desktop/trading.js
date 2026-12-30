@@ -482,34 +482,10 @@ async function amend(a, market, data, confirm, env, stillActive) {
     if (
       market.category !== categories.PERP ||
       (row.type && row.type !== 'tpsl') ||
-      !row.qty ||
-      (!decimal(row.qty) && row.tpslMode !== 'full')
+      (row.tpslMode !== 'full' && (!row.qty || !decimal(row.qty)))
     )
       throw Error('保护单类型或数量无法核实')
-    body.qty = row.qty
-    for (const [name, prefix] of [
-      ['takeProfit', 'tp'],
-      ['stopLoss', 'sl'],
-    ]) {
-      if (!row[name] || !decimal(row[name])) continue
-      const trigger = prefix + 'TriggerBy',
-        type = prefix + 'OrderType',
-        limit = prefix + 'LimitPrice'
-      if (
-        !['mark', 'market'].includes(row[trigger]) ||
-        !['limit', 'market'].includes(row[type])
-      )
-        throw Error('保护单参数不完整，请刷新')
-      Object.assign(body, {
-        [name]: name === field ? price : row[name],
-        [trigger]: row[trigger],
-        [type]: row[type],
-      })
-      if (row[type] === 'limit') {
-        if (!decimal(row[limit])) throw Error('保护单执行价无效')
-        body[limit] = row[limit]
-      }
-    }
+    Object.assign(body, guardFields(row, field, price))
     note =
       (field === 'takeProfit' ? '止盈' : '止损') +
       '触发价 · ' +
@@ -578,6 +554,317 @@ export function estimates(price, qty, spec, side, tp, sl, kind) {
   return parts.length ? '估算 USDT · ' + parts.join(' · ') : ''
 }
 
+function guardFields(row, field, price) {
+  const body = { orderId: row.orderId }
+  body.qty = row.qty || '0'
+  for (const [name, prefix] of [
+    ['takeProfit', 'tp'],
+    ['stopLoss', 'sl'],
+  ]) {
+    if (!row[name] || !decimal(row[name])) continue
+    const trigger = prefix + 'TriggerBy',
+      type = prefix + 'OrderType',
+      limit = prefix + 'LimitPrice'
+    if (
+      !['mark', 'market'].includes(row[trigger]) ||
+      !['limit', 'market'].includes(row[type])
+    )
+      throw Error('保护单参数不完整，请刷新')
+    Object.assign(body, {
+      [name]: name === field ? price : row[name],
+      [trigger]: row[trigger],
+      [type]: row[type],
+    })
+    if (row[type] === 'limit') {
+      if (!decimal(row[limit])) throw Error('保护单执行价无效')
+      body[limit] = row[limit]
+    }
+  }
+  return body
+}
+export function guardPreview({ anchor, price, field, other }, spec, last) {
+  const entry = Number(anchor.avgPrice),
+    target = Number(price),
+    size = Number(anchor.total)
+  if (!(entry > 0 && target > 0 && size > 0)) return ''
+  const direction = anchor.posSide === 'long' ? 1 : -1
+  const pnl = (target - entry) * direction * size
+  const paired = (Number(other) - entry) * direction * size
+  const gain = field === 'takeProfit' ? pnl : paired
+  const risk = field === 'stopLoss' ? -pnl : -paired
+  const fee = Number(spec?.takerFeeRate)
+  return [
+    price,
+    last > 0 ? '距现价 ' + ((target / last - 1) * 100).toFixed(2) + '%' : '',
+    '毛盈亏 ' + (pnl > 0 ? '+' : '') + pnl.toFixed(3) + ' U',
+    Number.isFinite(fee)
+      ? '平仓费约 ' + (size * target * fee).toFixed(4) + ' U'
+      : '平仓费 —',
+    '盈亏比 ' +
+      (other && gain > 0 && risk > 0 ? (gain / risk).toFixed(2) + '∶1' : '—'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+const samePosition = (p, expected) =>
+  p &&
+  [
+    'posSide',
+    'avgPrice',
+    'available',
+    'positionId',
+    'createdTime',
+    'holdMode',
+    'total',
+  ].every((k) => expected[k] === undefined || p[k] === expected[k])
+export async function positionFor(a, market, expected) {
+  if (
+    market.category !== categories.PERP ||
+    !['long', 'short'].includes(expected.posSide)
+  )
+    throw Error('仅限永续仓位')
+  const matches = (await a.guard.positions(market)).filter(
+    (p) => p.posSide === expected.posSide,
+  )
+  const pos = matches[0]
+  if (
+    matches.length !== 1 ||
+    !samePosition(pos, expected) ||
+    pos.avgPrice !== expected.avgPrice ||
+    pos.available !== expected.available
+  )
+    throw Error('仓位已变化，请刷新')
+  if (!['one_way_mode', 'hedge_mode'].includes(pos.holdMode))
+    throw Error('持仓模式无法核实')
+  return pos
+}
+export function fractionInput(pos, percent, spec) {
+  return {
+    side: pos.posSide === 'long' ? 'sell' : 'buy',
+    positionMode: pos.holdMode === 'one_way_mode' ? 'one' : 'hedge',
+    reduce: true,
+    qty: closeFraction(pos, percent, spec),
+  }
+}
+function validateGuardPrice(pos, field, price, ref) {
+  const above = (pos.posSide === 'long') === (field === 'takeProfit')
+  if (!ref || !decimal(ref)) throw Error('缺少标记价格，请刷新')
+  if (above ? price <= decimal(ref) : price >= decimal(ref))
+    throw Error('触发价须' + (above ? '高于' : '低于') + '标记价 ' + ref)
+}
+async function setGuard(a, market, data, confirm, env, active) {
+  const { field } = data
+  if (!['takeProfit', 'stopLoss'].includes(field)) throw Error('保护类型无效')
+  const spec = await a.rules(market)
+  const pos = await positionFor(a, market, data.anchor)
+  const long = pos.posSide === 'long',
+    side = long ? 'sell' : 'buy',
+    tp = field === 'takeProfit'
+  let price = data.price
+  if (data.entry === true) {
+    if (tp) throw Error('保本只适用于止损')
+    const step =
+      decimal(spec.priceMultiplier || '0') ||
+      10n ** BigInt(18 - Number(spec.pricePrecision))
+    price = quantityString(
+      ((decimal(pos.avgPrice) + (long ? step - 1n : 0n)) / step) * step,
+    )
+  }
+  const target = decimal(price, Number(spec.pricePrecision))
+  if (!target) throw Error('价格无效')
+  checkStep(target, spec.priceMultiplier)
+  validateGuardPrice(pos, field, target, pos.markPrice)
+  async function existing() {
+    const list = (await a.guard.strategies(market)).filter(
+      (r) =>
+        r.type !== 'trailing_stop' &&
+        (!['long', 'short'].includes(r.posSide) || r.posSide === pos.posSide),
+    )
+    const row = list[0]
+    if (
+      list.length > 1 ||
+      (row &&
+        (!row.orderId ||
+          row.tpslMode !== 'full' ||
+          (row.side && row.side !== side) ||
+          (pos.holdMode === 'hedge_mode' && row.posSide !== pos.posSide)))
+    )
+      throw Error('存在分批或方向不明的保护单，请逐单调整')
+    return row
+  }
+  const old = await existing()
+  const prefix = tp ? 'tp' : 'sl'
+  let body
+  if (old) {
+    body = guardFields(old, field, price)
+    if (+old[field] > 0) {
+      if (
+        old[prefix + 'TriggerBy'] !== 'mark' ||
+        old[prefix + 'OrderType'] !== 'market'
+      )
+        throw Error('原保护不是标记价触发市价执行，请拖动原保护线调整')
+      if (decimal(old[field]) === target) throw Error('保护价未变化')
+    }
+  } else {
+    body = {
+      ...market,
+      type: 'tpsl',
+      tpslMode: 'full',
+      clientOid: randomUUID().replaceAll('-', ''),
+      side,
+      ...(pos.holdMode === 'one_way_mode'
+        ? { reduceOnly: 'yes' }
+        : { posSide: pos.posSide }),
+    }
+    if (pos.marginMode) body.marginMode = pos.marginMode
+  }
+  Object.assign(body, {
+    [field]: price,
+    [prefix + 'TriggerBy']: 'mark',
+    [prefix + 'OrderType']: 'market',
+  })
+  const label = tp ? '止盈' : '止损'
+  const note = [
+    market.symbol +
+      ' · ' +
+      (long ? '多仓' : '空仓') +
+      ' · 全部仓位（当前 ' +
+      pos.total +
+      '）',
+    label +
+      ' · ' +
+      (+old?.[field] > 0 ? old[field] + ' → ' : '') +
+      price +
+      ' USDT · 标记价触发市价平仓',
+    '止盈 ' + (body.takeProfit || '—') + ' · 止损 ' + (body.stopLoss || '—'),
+    data.entry
+      ? '保本按开仓均价取整，未扣费用和滑点。'
+      : '触发价不保证成交价。',
+    old
+      ? '修改已有整仓保护，保留另一侧设置。'
+      : '该保护会随仓位变化，已有普通挂单继续有效。',
+  ].join('\n')
+  if (!(await confirm(env + ' · 确认整仓' + label, note)))
+    return { skipped: true }
+  const next = await existing()
+  const again = await positionFor(a, market, pos)
+  if (
+    !active() ||
+    ['orderId', ...fieldsFor.protection].some((k) => old?.[k] !== next?.[k])
+  )
+    throw Error('保护单已变化，请刷新')
+  validateGuardPrice(again, field, target, again.markPrice)
+  const ack = await a.call(
+    'POST',
+    '/api/v3/trade/' + (old ? 'modify' : 'place') + '-strategy-order',
+    body,
+  )
+  const orderId = old?.orderId || ack?.orderId
+  if (!old && orderId) a.guard.fullOrders?.add(orderId)
+  const row = await existing().catch(() => null)
+  const verified =
+    !!orderId &&
+    row?.orderId === orderId &&
+    ['takeProfit', 'stopLoss'].every((name) => {
+      if (!body[name]) return !+row[name]
+      const p = name === 'takeProfit' ? 'tp' : 'sl'
+      return (
+        +row[name] > 0 &&
+        decimal(row[name]) === decimal(body[name]) &&
+        row[p + 'TriggerBy'] === body[p + 'TriggerBy'] &&
+        row[p + 'OrderType'] === body[p + 'OrderType'] &&
+        (!body[p + 'LimitPrice'] ||
+          decimal(row[p + 'LimitPrice'] || '0') ===
+            decimal(body[p + 'LimitPrice']))
+      )
+    })
+  if (verified && old && +old[field] > 0)
+    a.guard.recordAmend?.(old, field, price)
+  return { orderId, verified, price }
+}
+async function quickClose(a, market, data, confirm, env, active) {
+  const { percent, kind = 'market' } = data
+  if (!['market', 'maker', 'chart'].includes(kind)) throw Error('平仓方式无效')
+  const spec = await a.rules(market)
+  const pos = await positionFor(a, market, data)
+  if (
+    data.reverse &&
+    (kind !== 'market' ||
+      percent !== 100 ||
+      pos.holdMode !== 'one_way_mode' ||
+      decimal(pos.total) !== decimal(pos.available))
+  )
+    throw Error('分步反手需要单向仓位全部可平')
+  const input = fractionInput(pos, percent, spec)
+  async function draft() {
+    let price = data.price
+    if (kind === 'maker') {
+      const rows = await a.call('GET', '/api/v3/market/tickers', market, false)
+      const q = rows.find((x) => x.symbol === market.symbol)
+      if (!(
+        Math.abs(Date.now() - Number(q?.ts)) < 4000 &&
+        +q.bid1Price > 0 &&
+        +q.ask1Price > +q.bid1Price
+      ))
+        throw Error('盘口无效或已过期')
+      price = input.side === 'buy' ? q.bid1Price : q.ask1Price
+    }
+    return orderDraft(
+      market,
+      {
+        ...input,
+        orderType: kind === 'market' ? 'market' : 'limit',
+        postOnly: kind !== 'market',
+        price,
+      },
+      spec,
+    )
+  }
+  let order = await draft()
+  const fee = estimates(
+    order.price || pos.markPrice || pos.avgPrice,
+    input.qty,
+    spec,
+    order.side,
+    null,
+    null,
+    kind === 'market' ? 'market' : 'post',
+  )
+  const name =
+    kind === 'market' ? '市价' : kind === 'maker' ? '同向一价' : '指定价格'
+  if (
+    !(await confirm(
+      env + ' · 确认' + name + '平仓',
+      [
+        describe(order),
+        '可平数量 ' + pos.available + ' × ' + percent + '%',
+        fee,
+        kind === 'maker' ? '确认后按最新同向一价挂一次，不自动追单。' : '',
+        '请核对剩余挂单及止盈止损。',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    ))
+  )
+    return { skipped: true }
+  await positionFor(a, market, pos)
+  if (kind === 'maker') order = await draft()
+  if (!active()) throw Error('交易会话已结束')
+  if (kind !== 'market') a.manual = { clientOid: order.clientOid }
+  try {
+    const result = await a.call('POST', '/api/v3/trade/place-order', order)
+    return {
+      orderId: result?.orderId,
+      clientOid: order.clientOid,
+      price: order.price,
+      status: a.manual?.status,
+      ...(!result?.orderId ? { error: '未收到订单号，请先查单' } : {}),
+    }
+  } catch (err) {
+    return { clientOid: order.clientOid, error: err.message }
+  }
+}
+
 export class Trading {
   constructor(markets, confirm, create = (keys) => new BitgetAccount(keys)) {
     this.markets = markets
@@ -618,79 +905,16 @@ export class Trading {
           env,
           () => this.account === a,
         )
-      if (action === 'quickClose') {
-        const { percent, posSide } = data
-        if (
-          market.category !== categories.PERP ||
-          !['long', 'short'].includes(posSide)
-        )
-          throw Error('仅限永续仓位')
-        const position = async () =>
-          (await a.guard.positions(market)).find((p) => p.posSide === posSide)
-        const spec = await a.rules(market)
-        const pos = await position()
-        if (
-          !pos ||
-          pos.available !== data.available ||
-          pos.avgPrice !== data.avgPrice
-        )
-          throw Error('仓位已变化，请刷新')
-        const qty = closeFraction(pos, percent, spec)
-        if (!['one_way_mode', 'hedge_mode'].includes(pos.holdMode))
-          throw Error('持仓模式无法核实')
-        const order = orderDraft(
+      if (action === 'quickClose' || action === 'setGuard') {
+        const run = action === 'quickClose' ? quickClose : setGuard
+        return await run(
+          a,
           market,
-          {
-            side: posSide === 'long' ? 'sell' : 'buy',
-            positionMode: pos.holdMode === 'one_way_mode' ? 'one' : 'hedge',
-            reduce: true,
-            orderType: 'market',
-            qty,
-          },
-          spec,
+          data,
+          this.confirm,
+          env,
+          () => this.account === a,
         )
-        const fee = estimates(
-          pos.markPrice || pos.avgPrice,
-          qty,
-          spec,
-          order.side,
-          null,
-          null,
-          'market',
-        )
-        if (
-          !(await this.confirm(
-            env + ' · 确认市价平仓',
-            describe(order) +
-              '\n可平数量 ' +
-              pos.available +
-              ' × ' +
-              percent +
-              '%\n' +
-              fee +
-              '\n请核对剩余挂单及止盈止损。',
-          ))
-        )
-          return { skipped: true }
-        const again = await position()
-        if (
-          this.account !== a ||
-          !again ||
-          ['available', 'total', 'avgPrice', 'holdMode', 'positionId'].some(
-            (k) => pos[k] !== again[k],
-          )
-        )
-          throw Error('仓位已变化，未平仓，请刷新')
-        try {
-          const result = await a.call(
-            'POST',
-            '/api/v3/trade/place-order',
-            order,
-          )
-          return { orderId: result?.orderId, clientOid: order.clientOid }
-        } catch (err) {
-          return { clientOid: order.clientOid, error: err.message }
-        }
       }
       if (action === 'leverage')
         return changeLeverage(a, market, data, this.confirm, env)

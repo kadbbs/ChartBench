@@ -13,6 +13,7 @@ export function lineControls(pane, dispatch) {
     drag.handle.textContent = drag.text
     drag = null
     guide.hidden = true
+    guide.textContent = ''
     position()
   }
   function move(e) {
@@ -24,6 +25,23 @@ export function lineControls(pane, dispatch) {
     guide.style.top = y + 'px'
     drag.handle.textContent = drag.price || '取消'
     drag.handle.parentElement.style.top = y + 'px'
+    if (drag.field !== 'amend' && drag.price && !drag.queued) {
+      const current = drag
+      current.queued = true
+      requestAnimationFrame(async () => {
+        current.queued = false
+        if (current !== drag || !current.price) return
+        const price = current.price
+        try {
+          const text = await dispatch('preview', current.item, {
+            price,
+            field: current.field,
+          })
+          if (drag === current && price === current.price)
+            guide.textContent = text || ''
+        } catch {}
+      })
+    }
   }
   function create(item) {
     const node = document.createElement('div')
@@ -34,8 +52,7 @@ export function lineControls(pane, dispatch) {
     const pos = item.field === 'position'
     action.className = pos ? 'flatten' : 'amend'
     action.title = pos ? '按可平数量市价平仓' : '拖动改价，松开后确认'
-    if (pos) action.onclick = () => dispatch('close', node.item)
-    else {
+    function handle(action, field) {
       action.onpointerdown = (e) => {
         if (e.button || drag || action.disabled) return
         const startY = pane.chart.yForPrice(node.item.price)
@@ -45,6 +62,7 @@ export function lineControls(pane, dispatch) {
         action.setPointerCapture(e.pointerId)
         drag = {
           item: node.item,
+          field,
           handle: action,
           pointer: e.pointerId,
           text: action.textContent,
@@ -64,8 +82,27 @@ export function lineControls(pane, dispatch) {
           Math.abs(e.clientY - origin) >= 3 &&
           +price !== +item.price
         )
-          dispatch('amend', item, price)
+          dispatch(field, item, price)
       }
+    }
+    if (pos) {
+      action.onclick = () => dispatch('close', node.item)
+      for (const [field, name] of [
+        ['takeProfit', 'TP'],
+        ['stopLoss', 'SL'],
+      ]) {
+        const button = document.createElement('button')
+        button.className = 'guardHandle ' + field
+        button.textContent = name
+        button.title =
+          '拖动设置整仓' +
+          (field === 'takeProfit' ? '止盈' : '止损') +
+          '，松开后确认'
+        node.append(button)
+        handle(button, field)
+      }
+    } else {
+      handle(action, 'amend')
       const cancel = document.createElement('button')
       cancel.className = 'cancelLine'
       cancel.textContent = '×'
@@ -98,7 +135,7 @@ export function lineControls(pane, dispatch) {
       }
       for (const { node, y } of places.sort((a, b) => a.y - b.y)) {
         last = Math.max(y, last + 23, 12)
-        if (drag?.handle !== node.firstChild) node.style.top = last + 'px'
+        if (drag?.handle.parentElement !== node) node.style.top = last + 'px'
       }
     })
   }
@@ -125,7 +162,7 @@ export function lineControls(pane, dispatch) {
     }
     for (const [key, node] of chips)
       if (!keep.has(key)) {
-        if (node.firstChild === drag?.handle) reset()
+        if (node === drag?.handle.parentElement) reset()
         node.remove()
         chips.delete(key)
       }

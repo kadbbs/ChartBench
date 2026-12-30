@@ -81,6 +81,11 @@
             </div>
           </div>
         </div>
+        <button id="alertNotice" hidden></button>
+        <div id="positionBar" hidden></div>
+        <div id="stripProgress" hidden>
+          <span></span><button>停止并撤单</button>
+        </div>
         <div class="orders">
           <div class="heading">
             <b>当前委托</b><span id="orderSymbol"></span>
@@ -219,10 +224,24 @@
           ><span id="markUnit"></span
           ><input id="markQty" inputmode="decimal" placeholder="输入数量"
         /></label>
+        <div id="markParts"></div>
+        <div id="markProtect"></div>
         <small id="markNote"></small>
         <small id="markEstimate"></small>
         <button id="markSend" disabled></button>
+        <div id="priceTools">
+          <button id="copyLevel">复制价格</button
+          ><button id="alertLevel">价格提醒</button>
+        </div>
       </div>
+    </dialog>
+    <dialog id="positionDialog">
+      <div class="heading">
+        <b id="positionTitle"></b>
+        <div class="grow"></div>
+        <button id="positionExit">✕</button>
+      </div>
+      <div id="positionBody"></div>
     </dialog>
     <dialog id="reviewDialog" aria-label="交易复盘">
       <div class="heading">

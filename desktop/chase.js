@@ -3,6 +3,8 @@ import {
   describe,
   orderDraft,
   checkIntent,
+  positionFor,
+  fractionInput,
   openingSize,
   verifyLeverage,
 } from './trading.js'
@@ -51,7 +53,7 @@ export class Chase {
         throw Error('到价追单仅用于平仓')
       this.activation = decimal(input.activation)
     }
-    this.remaining = decimal(input.qty)
+    this.remaining = input.anchor ? 0n : decimal(input.qty)
     this.count = 0
     this.last = 0
     this.ts = 0
@@ -197,13 +199,31 @@ export class Chase {
     await this.reconcile()
   }
   async place(market = false) {
-    if (!this.count || this.input.positionMode === 'one') {
-      await checkIntent(
-        this.account,
-        this.market,
-        this.input,
-        format(this.remaining),
-      )
+    if (this.input.anchor) {
+      const anchor = this.input.anchor
+      if (!this.count) await positionFor(this.account, this.market, anchor)
+      else {
+        const row = (await this.account.guard.positions(this.market)).find(
+          (p) => p.posSide === anchor.posSide,
+        )
+        if (
+          !row ||
+          ['positionId', 'createdTime', 'holdMode'].some(
+            (k) => row[k] !== anchor[k],
+          ) ||
+          decimal(row.available) < this.remaining
+        )
+          throw Error('追单仓位已变化，停止平仓')
+      }
+    }
+    if (!this.count || this.input.positionMode === 'one' || this.input.anchor) {
+      if (!this.input.anchor)
+        await checkIntent(
+          this.account,
+          this.market,
+          this.input,
+          format(this.remaining),
+        )
       this.check()
       if (this.reason || (!market && Date.now() >= this.end)) return
       if (market && Date.now() > this.end + 5000)
@@ -339,6 +359,22 @@ export class Chase {
   }
   async run(confirm, env) {
     this.spec = await this.account.rules(this.market)
+    if (this.input.anchor) {
+      const anchor = await positionFor(
+        this.account,
+        this.market,
+        this.input.anchor,
+      )
+      const { percent, strategy } = this.input
+      this.input = {
+        anchor,
+        percent,
+        strategy,
+        ...fractionInput(anchor, percent, this.spec),
+      }
+      this.buy = this.input.side === 'buy'
+      this.remaining = decimal(this.input.qty)
+    }
     if (this.reason) throw Error(this.reason)
     const { ticks, seconds, cap, interval, taker } = this.config
     const step =
@@ -392,6 +428,15 @@ export class Chase {
           draft.price,
         )
       const detail = [
+        ...(this.input.anchor
+          ? [
+              '可平数量 ' +
+                this.input.anchor.available +
+                ' × ' +
+                this.input.percent +
+                '%',
+            ]
+          : []),
         describe(draft) + sized.detail + (this.plan?.detail || ''),
         this.activation
           ? '本机等待最多 15 分钟。' +

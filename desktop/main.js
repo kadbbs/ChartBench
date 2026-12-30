@@ -6,6 +6,7 @@ import { watchBest } from './streams.js'
 import {
   app,
   BrowserWindow,
+  clipboard,
   ipcMain,
   dialog,
   session,
@@ -25,6 +26,7 @@ import {
   openingSize,
   accountLeverage,
   estimates,
+  guardPreview,
 } from './trading.js'
 
 const instruments = new Map(),
@@ -91,8 +93,10 @@ const trading = new Trading(markets, async (message, detail) => {
         : message.endsWith('改价')
           ? '确认改价'
           : message.endsWith('平仓')
-            ? '确认市价平仓'
-            : '确认' + (message.endsWith('撤单') ? '撤单' : '下单'),
+            ? '确认平仓'
+            : message.includes('确认整仓')
+              ? '确认保护'
+              : '确认' + (message.endsWith('撤单') ? '撤单' : '下单'),
     ],
     defaultId: 0,
     cancelId: 0,
@@ -166,6 +170,7 @@ let locked = false
 const mutations = new Set([
   'amend',
   'quickClose',
+  'setGuard',
   'place',
   'chase',
   'leverage',
@@ -186,6 +191,11 @@ ipcMain.handle('trade', async (e, action, data) => {
       data.id !== streamsByWindow.get(e.sender)?.activeId
     )
       throw Error('交易品种已变化，请重新选择')
+    if (action === 'copyLevel') {
+      if (!/^\d{1,18}(?:\.\d{1,18})?$/.test(data.price)) throw Error('无效价格')
+      clipboard.writeText(data.price)
+      return {}
+    }
     if (action === 'savedKeys') return { value: credentials.status() }
     if (action === 'forgetKeys') {
       if (trading.account || trading.busy) throw Error('请先断开账户')
@@ -225,6 +235,18 @@ ipcMain.handle('trade', async (e, action, data) => {
       a.sizeRules ??= new Map()
       a.sizeRules.set(data.id, spec)
       return { value: { leverage } }
+    }
+    if (action === 'guardPreview') {
+      const account = trading.account
+      if (!account || account.mode !== data.mode) return {}
+      const quote = gateways.get(data.id)?.engine.states.get(data.id)?.quote
+      return {
+        value: guardPreview(
+          data,
+          account.sizeRules?.get(data.id),
+          quote?.price,
+        ),
+      }
     }
     if (action === 'preview') {
       const market = markets.get(data.id),

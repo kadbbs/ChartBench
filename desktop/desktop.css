@@ -818,6 +818,7 @@ nav button {
   font-size: 11px;
   height: 20px;
 }
+.tradeChip .guardHandle,
 .tradeChip .amend {
   cursor: ns-resize;
   touch-action: none;
@@ -978,4 +979,158 @@ nav button {
 }
 #reviewContent > .fillRow {
   color: #8fa2be;
+}
+#positionBar,
+#stripProgress {
+  flex: none;
+  background: #151e2c;
+  border-top: 1px solid #314360;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.holding {
+  display: flex;
+  gap: 6px 15px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  flex-wrap: wrap;
+}
+.holding + .holding {
+  border-top: 1px solid #273447;
+}
+.holdingInfo,
+.holdingActions,
+.parts,
+#markParts,
+#markProtect,
+#priceTools,
+#stripProgress {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.holdingInfo {
+  gap: 12px;
+  white-space: nowrap;
+  color: #acbdd7;
+}
+.holdingInfo small {
+  color: #93a6bf;
+}
+.holdingActions {
+  flex-wrap: wrap;
+}
+.holdingActions button,
+#markParts button,
+#markProtect button,
+#priceTools button {
+  font-size: 12px;
+  height: 26px;
+  padding: 0 7px;
+  background: #202d41;
+}
+.parts {
+  background: #101825;
+  border-radius: 5px;
+  gap: 1px;
+  margin-right: 5px;
+}
+.parts button {
+  background: transparent;
+  color: #a4b7d0;
+}
+.parts [aria-pressed='true'] {
+  background: #305da4;
+  color: white;
+}
+.holdingActions [data-kind='maker'] {
+  color: #8ec7ff;
+  border: 1px solid #3c628a;
+}
+.holdingActions [data-kind='market'] {
+  color: #ffbf84;
+}
+.holdingActions button:hover,
+#markParts button:hover,
+#markProtect button:hover,
+#priceTools button:hover {
+  background: #324b72;
+}
+#stripProgress {
+  padding: 4px 10px;
+  justify-content: space-between;
+  color: #accaff;
+}
+#stripProgress button {
+  color: #ff9f8e;
+}
+body:not(.zen) #stripProgress {
+  display: none;
+}
+.tradeChip .takeProfit,
+.tradeChip .stopLoss {
+  border-left: 1px solid #395273;
+  font-weight: 600;
+  color: var(--up);
+}
+.tradeChip .stopLoss {
+  color: var(--down);
+}
+.amendGuide:not(:empty) {
+  height: auto;
+  padding: 4px 8px;
+  text-align: right;
+  background: #1c2b43ef;
+  color: #d6e5ff;
+  font-size: 12px;
+  right: 74px;
+  left: 110px;
+}
+#positionBody {
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  color: #b9cce5;
+}
+#positionBody small {
+  line-height: 1.7;
+}
+#positionBody button {
+  background: #25477d;
+  color: white;
+}
+#markParts:empty,
+#markProtect:empty {
+  display: none;
+}
+#markParts button,
+#priceTools button,
+#markProtect button {
+  flex: 1;
+}
+#markParts:not(:empty):before {
+  content: '可平';
+  font-size: 11px;
+  color: #99acd0;
+}
+#markProtect {
+  flex-wrap: wrap;
+}
+#markProtect button {
+  color: #bdd5ff;
+  white-space: nowrap;
+}
+#priceTools {
+  border-top: 1px solid #2c384c;
+  padding-top: 7px;
+}
+#priceTools button {
+  background: transparent;
+  color: #aec3df;
+}
+#alertNotice {
+  color: #ffce84;
+  background: #412f1c;
+  flex: none;
 }

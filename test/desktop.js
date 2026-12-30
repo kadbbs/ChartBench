@@ -144,6 +144,7 @@ try {
   await page.click('#reset')
   await page.click('#lock')
   await page.waitForSelector('.tradeLocked')
+  assert.equal(await page.isDisabled('.holding [data-kind=market]'), true)
   assert.equal(await page.isDisabled('#submit'), true)
   assert.match(
     await page.evaluate(
@@ -273,6 +274,85 @@ try {
   await page.screenshot({ path: '/tmp/pulse-actions.png' })
   await page.click('.tradeChip .cancelLine')
   await page.waitForSelector('.order', { state: 'detached' })
+  await markAt(130)
+  const copied = (await page.innerText('#markPrice')).split(' ')[0]
+  await page.click('#copyLevel')
+  await page.waitForFunction(() =>
+    document.querySelector('#message').textContent.includes('价格已复制'),
+  )
+  assert.equal(
+    await app.evaluate(({ clipboard }) => clipboard.readText()),
+    copied,
+  )
+  await markAt(135)
+  await page.click('#markChoices [value=closeLong]')
+  const price25 = (await page.innerText('#markPrice')).split(' ')[0]
+  await page.click('#markParts button:text("25%")')
+  await page.waitForSelector('.order')
+  const quarter = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(quarter.qty, '0.0025')
+  assert.equal(quarter.price, price25)
+  assert.equal(quarter.timeInForce, 'post_only')
+  await page.click('.order button')
+  await page.waitForSelector('.order', { state: 'detached' })
+  await page.waitForSelector('.holding [data-kind=maker]:enabled')
+  await page.click('.parts button[value="50"]')
+  await page.click('.holding [data-kind=maker]')
+  await page.waitForSelector('.order')
+  const half = await app.evaluate(() => globalThis.mockOrders[0])
+  assert.equal(half.qty, '0.005')
+  assert.equal(half.price, '50000.1')
+  assert.equal(half.timeInForce, 'post_only')
+  assert.equal(half.reduceOnly, 'yes')
+  await page.click('.order button')
+  await page.waitForSelector('.order', { state: 'detached' })
+  await page.click('#zen')
+  await page.click('.holding [data-kind=chase]')
+  await page.waitForFunction(() =>
+    document.querySelector('#stripProgress').textContent.includes('提交 1 次'),
+  )
+  assert.equal(await app.evaluate(() => globalThis.mockOrders[0].qty), '0.005')
+  await page.click('#stripProgress button')
+  await page.waitForSelector('.holding [data-kind=chase]:enabled')
+  await page.click('#zen')
+  await app.evaluate((_, price) => {
+    const pos = globalThis.mockPositions[0]
+    pos.avgPrice = price
+    pos.markPrice = price
+  }, price)
+  await page.click('#refresh')
+  await page.waitForSelector('.guardHandle.takeProfit')
+  const tpHandle = await page.locator('.guardHandle.takeProfit').boundingBox()
+  await page.mouse.move(tpHandle.x + 6, tpHandle.y + 7)
+  await page.mouse.down()
+  await page.mouse.move(tpHandle.x + 6, tpHandle.y - 35, { steps: 5 })
+  await page.waitForSelector('.amendGuide:has-text("毛盈亏")')
+  await page.screenshot({ path: '/tmp/position-controls.png' })
+  await page.mouse.up()
+  await page.waitForFunction(() =>
+    document.querySelector('#message').textContent.includes('已核实整仓'),
+  )
+  const trigger = await app.evaluate(() => globalThis.mockGuards[0])
+  assert.ok(+trigger.takeProfit > +price)
+  assert.equal(trigger.tpTriggerBy, 'mark')
+  await page.click('.holding button:text("止损")')
+  await page.fill(
+    '#positionBody input',
+    String(Math.floor(Number(price) - 100)),
+  )
+  await page.click('#positionBody button')
+  await page.waitForFunction(() =>
+    document.querySelector('#orderList').textContent.includes('止损'),
+  )
+  assert.equal(
+    await app.evaluate(() => globalThis.mockGuards[0].takeProfit),
+    trigger.takeProfit,
+  )
+  await app.evaluate(() => {
+    globalThis.mockGuards = []
+  })
+  await page.click('#refresh')
+  await page.waitForSelector('#refresh:enabled')
   await page.click('#types [value="chase"]')
   await page.fill('#qty', '0.001')
   await page.click('#submit')
@@ -306,6 +386,7 @@ try {
   assert.equal(short.reduceOnly, 'no')
   assert.equal(short.qty, '0.002')
   assert.equal(short.symbol, 'BTCUSDT')
+  assert.equal(await page.isVisible('#positionBar'), false)
   await page.selectOption('#layout', 'one')
   await page.click('.order button')
   await page.waitForSelector('.order', { state: 'detached' })
@@ -551,6 +632,9 @@ function mockBitget({ dialog }) {
       holdMode: 'one_way_mode',
       posSide: 'long',
       avgPrice: '49900',
+      markPrice: '50000',
+      createdTime: String(Date.now() - 960000),
+      unrealisedPnl: '1.00',
       available: '0.01',
       total: '0.01',
     },
@@ -560,10 +644,14 @@ function mockBitget({ dialog }) {
   globalThis.WebSocket = class {
     constructor(url) {
       if (!url.startsWith('wss://wspap.bitget.com/v3/')) return new Native(url)
+      this.readyState = 1
       queueMicrotask(() => this.onopen())
     }
-    close() {}
+    close() {
+      this.readyState = 3
+    }
     send(raw) {
+      if (raw === 'ping') return this.onmessage({ data: 'pong' })
       const {
         op,
         args: [arg],
@@ -642,6 +730,26 @@ function mockBitget({ dialog }) {
               }),
         })),
       })
+    }
+    if (url.includes('/market/tickers'))
+      return out([
+        {
+          symbol: 'BTCUSDT',
+          ts: String(Date.now()),
+          bid1Price: '50000',
+          ask1Price: '50000.1',
+        },
+      ])
+    if (url.endsWith('/place-strategy-order')) {
+      const row = { ...JSON.parse(options.body), orderId: '345', qty: '0' }
+      delete row.tpslMode
+      globalThis.mockGuards.push(row)
+      return out(row)
+    }
+    if (url.endsWith('/modify-strategy-order')) {
+      const row = globalThis.mockGuards[0]
+      Object.assign(row, JSON.parse(options.body))
+      return out(row)
     }
     if (url.includes('/market/instruments'))
       return out([

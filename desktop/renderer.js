@@ -1,3 +1,4 @@
+import { positionBar } from './position-bar.js'
 import { reviewPanel } from './review-ui.js'
 import { shortcuts } from './shortcuts.js'
 import { indicatorPanel } from '../web/indicators.js'
@@ -39,10 +40,17 @@ let instruments,
   quote,
   depth,
   scheduled
+const alerts = new Map()
 let visible = true,
   current = [],
   chasing,
   generation = 0
+const strip = positionBar({
+  close: closePosition,
+  protect: protectPosition,
+  more: morePosition,
+  stop: () => $('stop').click(),
+})
 const journal = observer
   ? null
   : reviewPanel(
@@ -81,6 +89,14 @@ overlays.onmessage = ({ data }) => {
 function redrawLevels() {
   if (observer) return
   const rows = marked ? [...current] : [...current, ...panel.lines()]
+  const alert = alerts.get(asset?.id)
+  if (alert)
+    rows.push({
+      key: 'alert',
+      price: alert.price,
+      title: '价格提醒',
+      color: '#f4bb54',
+    })
   if (
     chasing &&
     (!chasing.clientOid ||
@@ -124,6 +140,7 @@ api.account?.((data) => {
       (x) => x.field === 'position' && x.row.posSide === data.pnl.posSide,
     )
     if (entry) {
+      strip.pnl(data.pnl)
       entry.title = entry.base + ' · 浮盈亏 ' + data.pnl.value + ' USDT'
       redrawLevels()
     }
@@ -144,6 +161,7 @@ api.account?.((data) => {
   if (data.refresh) scheduleRefresh()
 })
 function renderDetails(positions = [], strategies = []) {
+  strip.update(positions, asset)
   const box = $('orderList')
   if (positions.length || strategies.length)
     box.querySelector('.empty')?.remove()
@@ -273,20 +291,22 @@ const intents = {
   closeLong: ['sell', true, '平多'],
   closeShort: ['buy', true, '平空'],
 }
-const policyKey = () =>
-  ['chase.v1', mode || 'demo', asset.id, isClose() ? 'close' : 'open'].join('.')
-const defaults = () => ({
+const policyKey = (reduce = isClose()) =>
+  ['chase.v1', mode || 'demo', asset.id, reduce ? 'close' : 'open'].join('.')
+const defaults = (reduce = isClose()) => ({
   ticks: 1,
   interval: 300,
-  cap: isClose() ? '0.02' : '0.03',
-  seconds: isClose() ? 5 : 15,
+  cap: reduce ? '0.02' : '0.03',
+  seconds: reduce ? 5 : 15,
   taker: false,
 })
-function policy() {
+function policy(reduce = isClose()) {
   try {
-    return JSON.parse(localStorage.getItem(policyKey())) || defaults()
+    return (
+      JSON.parse(localStorage.getItem(policyKey(reduce))) || defaults(reduce)
+    )
   } catch {
-    return defaults()
+    return defaults(reduce)
   }
 }
 function showPolicy() {
@@ -367,6 +387,7 @@ api.progress?.((d) => {
   ]
     .filter(Boolean)
     .join(' · ')
+  strip.progress(d.done ? '' : $('progress').textContent)
   if (d.done) message(d.state)
 })
 $('stop').onclick = () =>
@@ -409,6 +430,265 @@ if (!observer)
       $(id).click()
   })
 $('quickExit').onclick = () => $('quickDialog').close()
+function positions() {
+  return current.filter((x) => x.field === 'position').map((x) => x.row)
+}
+function canTrade(row) {
+  return (
+    !busy &&
+    !tradeLocked &&
+    mode &&
+    live &&
+    row.symbol === asset.symbol &&
+    row.category?.toUpperCase() === 'USDT-FUTURES' &&
+    asset.feed === 'BITGET:PERP'
+  )
+}
+function otherPrice(row, field) {
+  const opposite = field === 'takeProfit' ? 'stopLoss' : 'takeProfit'
+  const list = current.filter(
+    (x) =>
+      x.field === opposite && (!x.row.posSide || x.row.posSide === row.posSide),
+  )
+  return list.length === 1 ? list[0].price : null
+}
+function closePosition(row, percent, kind, price, reverse = false) {
+  if (!canTrade(row)) return
+  act(async () => {
+    const chase = kind === 'chase'
+    try {
+      if (chase) {
+        $('task').hidden = $('stop').hidden = false
+        $('progress').textContent = '正在准备平仓追单…'
+        strip.progress($('progress').textContent)
+        await invoke('chase', {
+          anchor: row,
+          percent,
+          reduce: true,
+          side: row.posSide === 'long' ? 'sell' : 'buy',
+          strategy: policy(true),
+        })
+        return
+      }
+      const r = await invoke('quickClose', {
+        ...row,
+        percent,
+        kind,
+        price,
+        reverse,
+      })
+      if (r.skipped) return
+      manual = null
+      $('clientOid').value = r.clientOid
+      $('lookupRow').open = !!r.error
+      if (kind !== 'market' && !r.error)
+        showManual({ ...r, symbol: asset.symbol })
+      else
+        message(r.error || '已提交市价平仓，请核对成交和剩余保护单', !!r.error)
+      if (reverse && !r.error) {
+        const result = await invoke('snapshot')
+        if (
+          !result.positions ||
+          result.positions.length ||
+          result.orders.length ||
+          result.strategies?.length
+        ) {
+          message('平仓未确认或仍有挂单，未准备反向委托，请核对仓位。', true)
+          return
+        }
+        side = row.posSide === 'long' ? 'sell' : 'buy'
+        closing = false
+        orderType = 'market'
+        $('position').value = 'one'
+        updateTicket()
+        $('sizeMode').value = 'base'
+        updateTicket()
+        $('qty').value = row.total
+        message('已确认空仓，反向市价开仓仅填入下单区，请核对后自行提交。')
+      }
+    } finally {
+      if (chase) {
+        strip.progress('')
+        $('stop').hidden = $('task').hidden = true
+      }
+      await loadOrders()
+    }
+  })
+}
+const positionDialog = $('positionDialog')
+$('positionExit').onclick = () => positionDialog.close()
+function positionMenu(row, title) {
+  $('positionTitle').textContent =
+    asset.symbol +
+    ' · ' +
+    (row.posSide === 'long' ? '多仓' : '空仓') +
+    ' · ' +
+    title
+  const body = $('positionBody')
+  body.replaceChildren()
+  positionDialog.showModal()
+  return body
+}
+function addButton(parent, label, fn) {
+  const b = document.createElement('button')
+  b.textContent = label
+  b.onclick = fn
+  parent.append(b)
+  return b
+}
+function morePosition(row) {
+  if (!canTrade(row)) return
+  const body = positionMenu(row, '管理仓位')
+  const exits = current.filter(
+    (x) =>
+      x.field === 'price' &&
+      x.row.side === (row.posSide === 'long' ? 'sell' : 'buy') &&
+      (row.holdMode === 'one_way_mode'
+        ? x.row.reduceOnly === 'yes'
+        : x.row.posSide === row.posSide),
+  )
+  body.textContent = exits.length
+    ? '选择要撤销的平仓挂单'
+    : '当前没有可撤的普通平仓挂单'
+  for (const item of exits)
+    addButton(body, '撤单 · ' + item.row.qty + ' @ ' + item.price, () => {
+      positionDialog.close()
+      lineAction('cancel', item)
+    })
+  if (row.holdMode === 'one_way_mode') {
+    const note = document.createElement('small')
+    note.textContent =
+      '分步反手先市价全平。仅当已确认空仓、没有委托或保护单时，才填入反向草稿，开仓需另行提交。'
+    body.append(note)
+    const b = addButton(body, '分步反手 · 先平仓', () => {
+      positionDialog.close()
+      closePosition(row, 100, 'market', undefined, true)
+    })
+    b.disabled = +row.total !== +row.available
+  }
+}
+function protectPosition(row, field, price, entry = false) {
+  if (!canTrade(row)) return
+  if (!entry && !price) {
+    const body = positionMenu(
+      row,
+      field === 'takeProfit' ? '整仓止盈' : '整仓止损',
+    )
+    body.textContent = '开仓均价 ' + row.avgPrice + ' · 标记价触发，市价执行'
+    const input = document.createElement('input')
+    input.placeholder = '输入触发价 USDT'
+    input.inputMode = 'decimal'
+    body.append(input)
+    const info = document.createElement('small')
+    body.append(info)
+    input.oninput = async () => {
+      const x = input.value
+      const result = await invoke('guardPreview', {
+        anchor: row,
+        field,
+        price: x,
+        other: otherPrice(row, field),
+      }).catch(() => null)
+      if (x === input.value) info.textContent = result || ''
+    }
+    const next = addButton(body, '核对保护价', () => {
+      if (!(+input.value > 0)) return
+      positionDialog.close()
+      protectPosition(row, field, input.value.trim())
+    })
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter') next.click()
+    }
+    input.focus()
+    return
+  }
+  act(async () => {
+    try {
+      const r = await invoke('setGuard', { field, price, entry, anchor: row })
+      if (!r.skipped)
+        message(
+          r.verified
+            ? '已核实整仓保护价 ' + r.price
+            : '未核实保护单，请先检查交易所委托，勿重复提交。',
+          !r.verified,
+        )
+    } finally {
+      await loadOrders()
+    }
+  })
+}
+function markExtras(reduce, direction) {
+  const parts = $('markParts'),
+    guards = $('markProtect')
+  parts.replaceChildren()
+  guards.replaceChildren()
+  if (tradeLocked || !mode) return
+  for (const row of positions()) {
+    const long = row.posSide === 'long'
+    if (reduce && direction === (long ? 'sell' : 'buy')) {
+      for (const percent of [25, 50, 75, 100]) {
+        const b = addButton(parts, percent + '%', () => {
+          const price = marked.price
+          markDialog.close()
+          closePosition(row, percent, 'chart', price)
+        })
+        b.title = '按可平数量的 ' + percent + '% 在选价挂单，确认后提交'
+        b.disabled = !(+row.available > 0)
+      }
+    }
+    for (const [field, name] of [
+      ['takeProfit', '止盈'],
+      ['stopLoss', '止损'],
+    ]) {
+      addButton(guards, (long ? '多仓' : '空仓') + name, () => {
+        const price = marked.price
+        markDialog.close()
+        protectPosition(row, field, price)
+      })
+    }
+  }
+}
+$('copyLevel').onclick = async () => {
+  try {
+    await invoke('copyLevel', { price: marked.price })
+    message('价格已复制')
+  } catch {
+    message('无法复制，请检查剪贴板权限', true)
+  }
+  markDialog.close()
+}
+$('alertLevel').onclick = () => {
+  if (alerts.has(asset.id)) alerts.delete(asset.id)
+  else {
+    const now = lastPrices.get(asset.id)
+    if (!now) return message('请等待实时价格', true)
+    alerts.set(asset.id, { price: marked.price, above: +marked.price > now })
+    message(
+      '本机提醒已开启 · ' +
+        asset.symbol +
+        ' ' +
+        marked.price +
+        ' · 关闭主窗口后失效',
+    )
+  }
+  markDialog.close()
+}
+const lastPrices = new Map()
+function checkAlerts(quotes) {
+  for (const [id, q] of Object.entries(quotes)) {
+    if (!(q.price > 0)) continue
+    lastPrices.set(id, q.price)
+    const a = alerts.get(id)
+    if (!a || !(a.above ? q.price >= +a.price : q.price <= +a.price)) continue
+    alerts.delete(id)
+    const text = id.split(':').slice(1).join(' ') + ' 已触及 ' + a.price
+    $('alertNotice').hidden = false
+    $('alertNotice').textContent = text + '  ×'
+    redrawLevels()
+  }
+}
+$('alertNotice').onclick = () => ($('alertNotice').hidden = true)
+
 function quick(row) {
   if (busy || tradeLocked || !mode || !live) return
   $('quickTitle').textContent =
@@ -426,33 +706,19 @@ function quick(row) {
     b.textContent = percent + '%'
     b.onclick = () => {
       $('quickDialog').close()
-      if (!live || tradeLocked || !mode) return
-      act(async () => {
-        try {
-          const r = await invoke('quickClose', {
-            posSide: row.posSide,
-            available: row.available,
-            avgPrice: row.avgPrice,
-            percent,
-          })
-          if (r.skipped) return
-          manual = null
-          $('clientOid').value = r.clientOid
-          $('lookupRow').open = !!r.error
-          message(
-            r.error || '已提交市价平仓，请核对成交和剩余保护单',
-            !!r.error,
-          )
-        } finally {
-          await loadOrders()
-        }
-      })
+      closePosition(row, percent, 'market')
     }
     $('fractions').append(b)
   }
   $('quickDialog').showModal()
 }
 function lineAction(type, item, price) {
+  if (type === 'preview')
+    return invoke('guardPreview', {
+      ...price,
+      anchor: item.row,
+      other: otherPrice(item.row, price.field),
+    })
   if (
     busy ||
     tradeLocked ||
@@ -460,6 +726,8 @@ function lineAction(type, item, price) {
     !current.some((x) => x.key === item.key && x.price === item.price)
   )
     return
+  if (type === 'takeProfit' || type === 'stopLoss')
+    return protectPosition(item.row, type, price)
   if (type === 'close') return quick(item.row)
   const action =
     type === 'amend'
@@ -490,6 +758,7 @@ function lineAction(type, item, price) {
   })
 }
 function setState() {
+  strip.state(busy || tradeLocked || !mode, live)
   $('reviewOpen').disabled = busy
   $('lock').disabled = busy
   $('environment').textContent = observer
@@ -714,7 +983,8 @@ function updateTicket() {
 let marked
 const markDialog = $('markDialog')
 function markState() {
-  $('markSend').disabled = !mode || !live || busy || !$('markQty').value.trim()
+  $('markSend').disabled =
+    tradeLocked || !mode || !live || busy || !$('markQty').value.trim()
 }
 let estimateRevision = 0
 async function markEstimate() {
@@ -785,12 +1055,13 @@ function markIntent(id) {
     ' · 挂单' +
     (perp ? title : direction === 'buy' ? '买入' : '卖出')
   $('markSend').classList.toggle('red', direction === 'sell')
+  markExtras(reduce, direction)
   markState()
   markEstimate()
 }
 $('grid').addEventListener('contextmenu', (e) => {
   e.preventDefault()
-  if (observer || tradeLocked || busy || !asset || marked || !live) return
+  if (observer || busy || !asset || marked || !live) return
   const pane = chart.active()
   if (!pane.plot.contains(e.target)) return
   const rect = pane.plot.getBoundingClientRect()
@@ -800,6 +1071,9 @@ $('grid').addEventListener('contextmenu', (e) => {
   const price = value.toFixed(asset.precision)
   if (!(Number(price) > 0)) return
   marked = { price }
+  $('alertLevel').textContent = alerts.has(asset.id)
+    ? '取消价格提醒'
+    : '价格提醒'
   const perp = $('venue').value === 'PERP'
   $('markTitle').textContent = asset.symbol + (perp ? ' · 永续' : ' · 现货')
   $('markPrice').textContent = price + ' USDT'
@@ -837,7 +1111,8 @@ markDialog.onclose = () => {
   redrawLevels()
 }
 $('markSend').onclick = () => {
-  if (!marked || !markDialog.open || busy || !live || !mode) return
+  if (!marked || !markDialog.open || tradeLocked || busy || !live || !mode)
+    return
   const { key, ...draft } = marked
   const qty = $('markQty').value.trim()
   markDialog.close()
@@ -918,6 +1193,7 @@ api.listen((rev, period, payload, id) => {
     live = d.online
     setState()
   }
+  if (d.quotes) checkAlerts(d.quotes)
   if (d.quotes?.[asset.id]) quote = d.quotes[asset.id]
   if (d.book) depth = d.book
   if (!scheduled && (quote || depth)) {
@@ -949,6 +1225,7 @@ function selectAsset(id) {
       overlays.postMessage({ request: true })
     } else {
       updateTicket()
+      strip.update([], asset)
       renderOrders([])
       if (mode) refresh()
     }
@@ -1082,6 +1359,7 @@ $('keys').onclick = () => {
       manual = null
       mode = null
       journal.clear()
+      strip.update([], asset)
       $('clientOid').value = ''
       renderOrders([])
       updateTicket()

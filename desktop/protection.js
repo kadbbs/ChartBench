@@ -287,6 +287,8 @@ export class Protection {
         decimal(x.total) > 0n,
     )
   }
+  // Some UTA responses omit tpslMode. Only infer it for our acknowledged full orders.
+  fullOrders = new Set()
   async strategies(market) {
     const rows = await this.account.call(
       'GET',
@@ -294,12 +296,18 @@ export class Protection {
       { category: market.category },
     )
     if (!Array.isArray(rows)) throw Error('未能读取止盈止损')
-    return rows.filter(
-      (x) =>
-        x.symbol === market.symbol &&
-        x.category.toUpperCase() === market.category &&
-        ['tpsl', 'trailing_stop'].includes(x.type ?? 'tpsl'),
-    )
+    return rows
+      .filter(
+        (x) =>
+          x.symbol === market.symbol &&
+          x.category.toUpperCase() === market.category &&
+          ['tpsl', 'trailing_stop'].includes(x.type ?? 'tpsl'),
+      )
+      .map((x) =>
+        !x.tpslMode && this.fullOrders.has(x.orderId)
+          ? { ...x, tpslMode: 'full' }
+          : x,
+      )
   }
   async snapshot(market) {
     if (market.category !== future) return {}
@@ -441,6 +449,8 @@ export class Protection {
     )
       return
     if (topic === 'strategy-order') {
+      if (['success', 'failed', 'cancelled'].includes(row.status))
+        this.fullOrders.delete(row.orderId)
       for (const p of this.plans) {
         if (row.symbol !== p.market.symbol || !p.filled) continue
         if (
