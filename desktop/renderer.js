@@ -6,15 +6,15 @@ const api = window.pulse
 document.body.classList.toggle('observer', observer)
 if (observer) document.title = 'Pulse · 只读观察窗口'
 const chart = workspace({
-  locked: () => busy || !!marked,
-  focus(f) {
+  locked: () => busy || !!marked || !!document.querySelector('dialog[open]'),
+  instrument: (id) => instruments.find((item) => item.id === id),
+  focus(f, id) {
+    if (asset?.id !== id) selectAsset(id)
     frame = f
     if (!observer) panel.update()
   },
-  subscribe(frames) {
-    api
-      .select(asset.id, frames, ++revision)
-      .catch(() => message('行情连接失败', true))
+  subscribe(routes) {
+    api.select(routes, ++revision).catch(() => message('行情连接失败', true))
   },
 })
 $('monitor').onclick = () => api.monitor()
@@ -725,14 +725,15 @@ function draw() {
     depth = null
   }
 }
-api.listen((rev, period, payload) => {
+api.listen((rev, period, payload, id) => {
   if (rev !== revision) return
   const d = JSON.parse(payload)
+  chart.receive(id, period, d)
+  if (asset.id !== id) return
   if (d.online !== undefined) {
     live = d.online
     setState()
   }
-  chart.receive(period, d)
   if (d.quotes?.[asset.id]) quote = d.quotes[asset.id]
   if (d.book) depth = d.book
   if (!scheduled && (quote || depth)) {
@@ -742,9 +743,15 @@ api.listen((rev, period, payload) => {
 })
 function choose() {
   const id = 'BITGET:' + $('venue').value + ':' + $('symbol').value
+  chart.sync(instruments.find((item) => item.id === id))
+}
+function selectAsset(id) {
+  $('symbol').value = id.split(':')[2]
+  $('venue').value = id.split(':')[1]
   if (asset?.id !== id) {
     $('task').hidden = true
     $('audit').hidden = true
+    current = []
     asset = instruments.find((i) => i.id === id)
     $('price').value = ''
     closing = false
@@ -767,7 +774,6 @@ function choose() {
   depth = { asks: [], bids: [] }
   draw()
   setState()
-  chart.sync(asset)
 }
 function renderOrders(rows) {
   current = rows
@@ -1076,6 +1082,7 @@ $('ind').onclick = () => {
   indicatorPanel($('indBody'), chart.active().chart)
   $('indDialog').showModal()
 }
+$('indDialog').onclose = () => chart.remember()
 $('indClose').onclick = () => $('indDialog').close()
 $('indDialog').onclick = (e) => {
   if (e.target === $('indDialog')) $('indDialog').close()

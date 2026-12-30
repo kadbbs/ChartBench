@@ -29,8 +29,8 @@ function save(name, value) {
   } catch {}
 }
 
-// Each window owns one symbol. A pane owns its timeframe, chart and indicator settings.
-export function workspace({ focus, subscribe, locked }) {
+// The active pane alone controls the order ticket.
+export function workspace({ focus, subscribe, locked, instrument }) {
   const grid = $('grid')
   const template = $('plot').cloneNode(true)
   const panes = []
@@ -45,7 +45,6 @@ export function workspace({ focus, subscribe, locked }) {
   let expanded = false,
     asset,
     levels = [],
-    shapes = [],
     pending = new Map(),
     scheduled = false
   const ratios = {}
@@ -98,36 +97,218 @@ export function workspace({ focus, subscribe, locked }) {
   )
   const active = () => panes[selected]
   const views = () => panes.slice(0, counts[layout])
+  const groups = ['local', 'none', 'red', 'blue', 'green']
+  const channels = new BroadcastChannel('pulse.workspace')
+  const ids = frames.map((_, i) => saved?.ids?.[i])
+  const group = frames.map((_, i) =>
+    groups.includes(saved?.group?.[i]) ? saved.group[i] : 'local',
+  )
+  const links = {
+    symbol: true,
+    frame: false,
+    cursor: true,
+    drawing: true,
+    ...saved?.links,
+  }
+  const styles = frames.map((_, i) => saved?.styles?.[i])
+  const kinds = frames.map((_, i) => !!saved?.lines?.[i])
+  const presetsKey = 'desk.presets.v1'
+  const snapshot = () => ({
+    layout,
+    ratios,
+    frames,
+    selected,
+    ids,
+    group,
+    links,
+    id: ids[selected],
+    lines: kinds,
+    styles,
+    zen: document.body.classList.contains('zen'),
+  })
   function remember() {
-    save(key, {
-      layout,
-      ratios,
-      frames,
-      selected,
-      id: asset.id,
-      lines: frames.map(
-        (_, i) => panes[i]?.chart.isLine ?? saved?.lines?.[i] ?? false,
-      ),
+    save(key, snapshot())
+  }
+  function drawKey(i) {
+    const g = links.drawing ? group[i] : 'none'
+    if (g === 'local') return 'draw.v1.' + ids[i]
+    return 'draw.group.' + (g === 'none' ? key + '.' + i : g) + '.' + ids[i]
+  }
+  function loadShapes(p, i) {
+    const items = read(drawKey(i))
+    p.chart.setShapes(Array.isArray(items) ? items : [])
+  }
+  function drawShapes(i, next) {
+    const name = drawKey(i)
+    save(name, next)
+    views().forEach((p, j) => {
+      if (drawKey(j) === name) p.chart.setShapes(next)
     })
   }
-  function drawShapes(next) {
-    shapes = next.slice()
-    for (const p of views()) p.chart.setShapes(shapes)
-    save('draw.v1.' + asset.id, shapes)
-  }
   window.addEventListener('storage', (e) => {
-    if (!asset || e.key !== 'draw.v1.' + asset.id) return
-    const list = read(e.key)
-    if (!Array.isArray(list)) return
-    shapes = list
-    for (const p of views()) p.chart.setShapes(shapes)
+    views().forEach((p, i) => {
+      if (e.key === drawKey(i)) loadShapes(p, i)
+    })
   })
+  function send(i, type, value) {
+    const g = group[i]
+    if (links[type] && g !== 'none' && g !== 'local')
+      channels.postMessage({ g, type, value })
+  }
+  function link(g, type, value, origin = -1) {
+    if (g === 'none' || !links[type]) return
+    let changed = false
+    group.forEach((_, j) => {
+      const p = panes[j]
+      if (j === origin || group[j] !== g) return
+      if (type === 'cursor') {
+        if (!p || p.plot.hidden) return
+        const seconds = durations[p.frame]
+        p.chart.followCursor(
+          value ? Math.floor(value / seconds) * seconds : null,
+        )
+      }
+      if (type === 'symbol' && ids[j] !== value && instrument(value)) {
+        ids[j] = value
+        changed = true
+      }
+      if (
+        type === 'frame' &&
+        frames[j] !== value &&
+        Object.hasOwn(durations, value)
+      ) {
+        frames[j] = value
+        changed = true
+      }
+    })
+    return changed
+  }
+  channels.onmessage = ({ data: { g, type, value } }) => {
+    if (!groups.slice(2).includes(g) || locked()) return
+    if (link(g, type, value)) sync()
+  }
   function cursor(origin, time) {
-    for (const p of views()) {
-      if (p === origin || p.plot.hidden) continue
-      const seconds = durations[p.frame]
-      p.chart.followCursor(time ? Math.floor(time / seconds) * seconds : null)
+    const i = panes.indexOf(origin)
+    if (origin.time === time) return
+    origin.time = time
+    link(group[i], 'cursor', time, i)
+    send(i, 'cursor', time)
+  }
+  function setZen(value) {
+    document.body.classList.toggle('zen', value)
+    $('zen').textContent = value ? '退出专注' : '专注'
+  }
+  setZen(!!saved?.zen)
+  $('zen').onclick = () => {
+    setZen(!document.body.classList.contains('zen'))
+    remember()
+  }
+  $('group').onchange = () => {
+    if (locked()) {
+      $('group').value = group[selected]
+      return
     }
+    group[selected] = $('group').value
+    loadShapes(active(), selected)
+    display()
+  }
+  function linked(type, value) {
+    link(group[selected], type, value, selected)
+    send(selected, type, value)
+  }
+  function restore(preset) {
+    if (
+      !Object.hasOwn(counts, preset.layout) ||
+      !preset.ids.every((id) => instrument(id))
+    )
+      return
+    layout = preset.layout
+    expanded = false
+    selected = preset.selected
+    Object.assign(links, preset.links)
+    Object.assign(ratios, preset.ratios)
+    for (const i of frames.keys()) {
+      frames[i] = preset.frames[i]
+      ids[i] = preset.ids[i]
+      group[i] = preset.group[i]
+      kinds[i] = preset.lines[i]
+      styles[i] = preset.styles[i]
+      const p = panes[i]
+      if (p) {
+        if (p.chart.isLine !== kinds[i]) p.chart.switchKind()
+        if (styles[i]) p.chart.setVisibility(styles[i])
+        styles[i] = p.chart.visible
+        p.id = null
+      }
+    }
+    setZen(preset.zen)
+    sync()
+  }
+  function presets() {
+    const data = read(presetsKey) || []
+    $('presetList').replaceChildren()
+    for (const { name, state } of data) {
+      const row = document.createElement('div')
+      row.className = 'deskRow'
+      const title = document.createElement('span')
+      title.textContent = name
+      const use = document.createElement('button')
+      use.textContent = '切换'
+      use.onclick = () => {
+        $('deskDialog').close()
+        if (!locked()) restore(state)
+      }
+      const del = document.createElement('button')
+      del.textContent = '删除'
+      del.onclick = () => {
+        save(
+          presetsKey,
+          data.filter((item) => item.name !== name),
+        )
+        presets()
+      }
+      row.append(title, use, del)
+      $('presetList').append(row)
+    }
+  }
+  $('deskOpen').onclick = () => {
+    if (locked() || !asset) return
+    $('deskNotice').textContent = ''
+    $('links').replaceChildren()
+    for (const [k, name] of Object.entries({
+      symbol: '品种',
+      frame: '周期',
+      cursor: '十字光标',
+      drawing: '画线',
+    })) {
+      const label = document.createElement('label'),
+        box = document.createElement('input')
+      box.type = 'checkbox'
+      box.name = k
+      box.checked = links[k]
+      box.onchange = () => {
+        links[k] = box.checked
+        if (k === 'drawing') views().forEach(loadShapes)
+        remember()
+      }
+      label.append(name, box)
+      $('links').append(label)
+    }
+    presets()
+    $('deskDialog').showModal()
+  }
+  $('deskClose').onclick = () => $('deskDialog').close()
+  $('saveDesk').onclick = () => {
+    const name = $('presetName').value.trim()
+    const data = read(presetsKey) || []
+    if (!name || data.some((item) => item.name === name)) {
+      $('deskNotice').textContent = '请输入未使用的布局名称'
+      return
+    }
+    save(presetsKey, [...data, { name, state: snapshot() }])
+    $('presetName').value = ''
+    $('deskNotice').textContent = '已保存 ' + name
+    presets()
   }
   function add(i) {
     const plot = i ? template.cloneNode(true) : $('plot')
@@ -149,9 +330,11 @@ export function workspace({ focus, subscribe, locked }) {
       elements,
       visibilityKey: !slot && !i ? undefined : key + '.ind.' + i,
       onCursor: (time) => cursor(pane, time),
-      onShapes: drawShapes,
+      onShapes: (items) => drawShapes(i, items),
     })
-    if (saved?.lines?.[i]) pane.chart.switchKind()
+    if (kinds[i]) pane.chart.switchKind()
+    if (styles[i]) pane.chart.setVisibility(styles[i])
+    styles[i] = pane.chart.visible
     plot.addEventListener('pointerdown', () => activate(i), true)
     plot.addEventListener('contextmenu', () => activate(i), true)
     plot.addEventListener('pointerleave', () => cursor(pane, null))
@@ -172,7 +355,8 @@ export function workspace({ focus, subscribe, locked }) {
     if (locked() || i === selected) return
     active().chart.cancelTool()
     selected = i
-    display()
+    if (ids[i] !== asset.id) sync()
+    else display()
   }
   function display() {
     size()
@@ -187,15 +371,22 @@ export function workspace({ focus, subscribe, locked }) {
     $('kind').textContent = active().chart.isLine ? '切换 K 线' : '切换折线'
     for (const b of $('frames').children)
       b.classList.toggle('active', b.value === frames[selected])
-    focus(frames[selected])
+    $('group').value = group[selected]
+    $('group').style.color =
+      { red: '#ff808a', blue: '#90baff', green: '#46dbaf' }[group[selected]] ||
+      ''
+    focus(frames[selected], ids[selected])
     remember()
   }
   function sync(next) {
-    if (next !== asset) {
-      asset = next
-      const stored = read('draw.v1.' + asset.id)
-      shapes = Array.isArray(stored) ? stored : []
+    if (!asset) {
+      for (const i of ids.keys()) if (!instrument(ids[i])) ids[i] = next.id
+    } else if (next) {
+      ids[selected] = next.id
+      linked('symbol', next.id)
     }
+    if (asset?.id !== ids[selected]) levels = []
+    asset = instrument(ids[selected])
     while (panes.length < counts[layout]) add(panes.length)
     for (const [i, p] of panes.entries()) {
       if (i >= counts[layout]) {
@@ -203,18 +394,24 @@ export function workspace({ focus, subscribe, locked }) {
         continue
       }
       const f = frames[i]
-      if (p.id === asset.id && p.frame === f) continue
+      const item = instrument(ids[i])
+      if (p.id === item.id && p.frame === f) continue
       p.queue = null
       p.frame = f
-      p.id = asset.id
+      p.id = item.id
+      p.plot.dataset.symbol = item.id
       p.plot.dataset.frame = f
-      p.chart.change(asset.symbol, label(f), asset.precision, durations[f])
-      p.chart.setShapes(shapes)
-      p.chart.levels(levels)
+      p.chart.change(item.symbol, label(f), item.precision, durations[f])
+      loadShapes(p, i)
     }
     pending.clear()
     display()
-    subscribe([...new Set(frames.slice(0, counts[layout]))])
+    for (const p of views()) p.chart.levels(p.id === asset.id ? levels : [])
+    subscribe(
+      [active(), ...views().filter((p) => p !== active())].map(
+        ({ id, frame }) => ({ id, frame }),
+      ),
+    )
   }
   $('layout').onchange = () => {
     if (locked()) {
@@ -224,10 +421,10 @@ export function workspace({ focus, subscribe, locked }) {
     layout = $('layout').value
     if (selected >= counts[layout]) selected = 0
     expanded = false
-    sync(asset)
+    sync()
   }
   $('kind').onclick = () => {
-    active().chart.switchKind()
+    kinds[selected] = active().chart.switchKind()
     display()
   }
   $('reset').onclick = () => active().chart.reset()
@@ -254,9 +451,9 @@ export function workspace({ focus, subscribe, locked }) {
   )
   function flush() {
     scheduled = false
-    for (const [frame, { full, bars }] of pending) {
+    for (const { id, frame, full, bars } of pending.values()) {
       for (const p of views())
-        if (p.frame === frame) {
+        if (p.frame === frame && p.id === id) {
           if (full || !p.queue) p.queue = { bars: new Map(), full }
           for (const [time, b] of bars) p.queue.bars.set(time, b)
           paintPending(p)
@@ -271,28 +468,31 @@ export function workspace({ focus, subscribe, locked }) {
     setFrame(f) {
       if (locked() || frames[selected] === f) return
       frames[selected] = f
-      sync(asset)
+      linked('frame', f)
+      sync()
     },
-    receive(frame, d) {
+    receive(id, frame, d) {
+      const route = id + ':' + frame
       if (d.error)
         for (const p of views())
-          if (p.frame === frame) {
+          if (p.frame === frame && p.id === id) {
             p.elements.loading.textContent = d.error
             p.elements.loading.hidden = false
           }
       if (!d.bars && !d.patch) return
-      if (d.bars || !pending.has(frame))
-        pending.set(frame, { full: !!d.bars, bars: new Map() })
-      const queue = pending.get(frame)
+      if (d.bars || !pending.has(route))
+        pending.set(route, { id, frame, full: !!d.bars, bars: new Map() })
+      const queue = pending.get(route)
       for (const row of d.bars || d.patch) queue.bars.set(row.time, row)
       if (!scheduled) {
         scheduled = true
         requestAnimationFrame(flush)
       }
     },
+    remember,
     levels(next) {
       levels = next
-      for (const p of views()) p.chart.levels(next)
+      for (const p of views()) p.chart.levels(p.id === asset?.id ? next : [])
     },
     priceForY: (y) => active().chart.priceForY(y),
     yForPrice: (y) => active().chart.yForPrice(y),

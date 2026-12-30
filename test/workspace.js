@@ -78,6 +78,35 @@ export async function checkWorkspace(app, page, errors) {
     document.querySelector('#legend').textContent.includes('ETHUSDT'),
   )
   assert.equal(await page.inputValue('#symbol'), 'BTCUSDT')
+  await page.selectOption('#group', 'red')
+  await viewer.selectOption('#group', 'red')
+  await viewer.selectOption('#symbol', 'BTCUSDT')
+  await viewer.selectOption('#symbol', 'ETHUSDT')
+  await page.waitForFunction(
+    () => document.querySelector('#symbol').value === 'ETHUSDT',
+  )
+  assert.equal(
+    await plots.first().getAttribute('data-symbol'),
+    'BITGET:SPOT:BTCUSDT',
+  )
+  await page.waitForSelector('.focused .pane-legend b')
+  assert.match(await page.innerText('#orderScope'), /ETHUSDT/)
+  await page.click('#deskOpen')
+  await page.fill('#presetName', 'Mixed')
+  await page.click('#saveDesk')
+  await page.click('#deskClose')
+  await page.selectOption('#layout', 'one')
+  assert.equal(await page.inputValue('#symbol'), 'BTCUSDT')
+  await page.click('#deskOpen')
+  await page.click('#presetList button:first-of-type')
+  assert.equal(await page.inputValue('#layout'), 'quad')
+  assert.equal(await page.inputValue('#symbol'), 'ETHUSDT')
+  await page.click('#zen')
+  assert.equal(await page.isVisible('#ticket'), false)
+  await page.click('#zen')
+  await page.selectOption('#group', 'local')
+  await page.selectOption('#symbol', 'BTCUSDT')
+  await viewer.selectOption('#group', 'local')
   await viewer.close()
   await page.selectOption('#layout', 'three')
   assert.equal(await page.locator('.pane-plot:visible').count(), 3)

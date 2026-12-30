@@ -29,6 +29,8 @@
       <div class="stat">24h 最高<b id="high">—</b></div>
       <div class="stat">24h 最低<b id="low">—</b></div>
       <div class="grow"></div>
+      <button id="deskOpen" title="工作空间与联动设置">工作空间</button>
+      <button id="zen" title="切换图表专注模式">专注</button>
       <span id="environment">模拟盘 · 未连接</span
       ><button id="keys">连接 API</button>
     </header>
@@ -45,6 +47,13 @@
             <option value="stack">上下双图</option>
             <option value="three">一主两副</option>
             <option value="quad">四图</option>
+          </select>
+          <select id="group" title="当前图联动分组" aria-label="联动分组">
+            <option value="local">窗口内</option>
+            <option value="none">独立</option>
+            <option value="red">● 红组</option>
+            <option value="blue">● 蓝组</option>
+            <option value="green">● 绿组</option>
           </select>
           <div id="frames"></div>
           <i></i><button id="kind">切换折线</button
@@ -288,6 +297,30 @@
           ><button>保存设置</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="deskDialog">
+      <div class="heading">
+        <b>工作空间</b>
+        <div class="grow"></div>
+        <button id="deskClose" aria-label="关闭工作空间">✕</button>
+      </div>
+      <div class="deskBody">
+        <b>联动设置</b>
+        <p>
+          在图表上方选分组。同色组可跨窗口联动，独立图可单独选品种。画线只同步到相同市场和品种。
+        </p>
+        <div id="links"></div>
+        <b>本窗口布局</b>
+        <div class="deskRow">
+          <input id="presetName" placeholder="布局名称" maxlength="32" /><button
+            id="saveDesk"
+          >
+            另存为
+          </button>
+        </div>
+        <div id="presetList"></div>
+        <small id="deskNotice" role="status"></small>
+      </div>
     </dialog>
     <dialog id="settingsDialog">
       <div class="heading">

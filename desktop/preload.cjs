@@ -2,11 +2,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('pulse', {
   monitor: () => ipcRenderer.invoke('monitor'),
   instruments: () => ipcRenderer.invoke('instruments'),
-  select: (id, frame, revision) =>
-    ipcRenderer.invoke('market', id, frame, revision),
+  select: (routes, revision) => ipcRenderer.invoke('market', routes, revision),
   listen: (handler) =>
-    ipcRenderer.on('prices', (_event, revision, frame, payload) =>
-      handler(revision, frame, payload),
+    ipcRenderer.on('prices', (_event, revision, frame, payload, id) =>
+      handler(revision, frame, payload, id),
     ),
   ...(location.search
     ? {}

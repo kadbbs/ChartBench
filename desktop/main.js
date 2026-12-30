@@ -92,21 +92,26 @@ ipcMain.handle('instruments', (e) => {
   verifyMarket(e)
   return [...instruments.values()]
 })
-ipcMain.handle('market', (e, id, frames, revision) => {
+ipcMain.handle('market', (e, routes, revision) => {
   verifyMarket(e)
-  const instrument = instruments.get(id)
   if (
-    !Array.isArray(frames) ||
-    !frames.length ||
-    frames.length > 4 ||
-    frames.some((f) => !instrument?.frames.includes(f)) ||
+    !Array.isArray(routes) ||
+    !routes.length ||
+    routes.length > 4 ||
+    routes.some(
+      ({ id, frame }) => !instruments.get(id)?.frames.includes(frame),
+    ) ||
     !Number.isSafeInteger(revision)
   )
     throw Error('品种或周期无效')
   const previous = streamsByWindow.get(e.sender)
   const streams = []
   streamsByWindow.set(e.sender, streams)
-  for (const frame of new Set(frames)) {
+  const unique = new Set()
+  for (const { id, frame } of routes) {
+    const key = id + ':' + frame
+    if (unique.has(key)) continue
+    unique.add(key)
     const stream = Object.assign(new EventEmitter(), {
       readyState: 1,
       bufferedAmount: 0,
@@ -115,14 +120,16 @@ ipcMain.handle('market', (e, id, frames, revision) => {
           streamsByWindow.get(e.sender) === streams &&
           !e.sender.isDestroyed()
         )
-          e.sender.send('prices', revision, frame, payload)
+          e.sender.send('prices', revision, frame, payload, id)
       },
     })
     streams.push(stream)
-    gateways.get(id).join(stream, id, frame, {
-      barsOnly: streams.length > 1,
-      details: !monitors.has(e.sender),
-    })
+    gateways
+      .get(id)
+      .join(stream, id, frame, {
+        barsOnly: streams.length > 1,
+        details: !monitors.has(e.sender),
+      })
   }
   for (const old of previous || []) old.emit('close')
 })
