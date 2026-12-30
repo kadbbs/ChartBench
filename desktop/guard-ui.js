@@ -23,17 +23,17 @@ function options(map, exclude) {
     .join('')
 }
 export function guardPanel(chart, invoke, context, redraw) {
-  const key = () => {
+  const key = (direction) => {
     const { mode, asset, side } = context()
-    return ['protect.v1', mode || 'demo', asset.id, side].join('.')
+    return ['protect.v1', mode || 'demo', asset.id, direction ?? side].join('.')
   }
   const defaults = () => ({
     tp: { mode: 'off', trigger: 'market', unit: 'percent', share: 100 },
     sl: { mode: 'off', trigger: 'market', unit: 'percent' },
   })
-  function read() {
+  function read(direction) {
     try {
-      return JSON.parse(localStorage.getItem(key())) || defaults()
+      return JSON.parse(localStorage.getItem(key(direction))) || defaults()
     } catch {
       return defaults()
     }
@@ -164,9 +164,9 @@ export function guardPanel(chart, invoke, context, redraw) {
       $('guardAlert').textContent = e.message
     }
   }
-  function selected() {
-    if ($('protect').hidden) return
-    const p = read()
+  function selected(direction) {
+    if (!direction && $('protect').hidden) return
+    const p = read(direction)
     if (p.tp.mode !== 'off' || p.sl.mode !== 'off') return p
   }
   async function update() {
@@ -174,9 +174,7 @@ export function guardPanel(chart, invoke, context, redraw) {
     draft = []
     redraw()
     const p = selected()
-    $('protect').textContent = p
-      ? '止盈 ' + modes[p.tp.mode] + ' · 止损 ' + modes[p.sl.mode] + ' ›'
-      : '＋ 预设止盈 / 止损'
+    $('protect').textContent = p ? summary(p) + ' ›' : '＋ 预设止盈 / 止损'
     $('estimate').hidden = true
     const {
       busy,
@@ -286,5 +284,8 @@ export function guardPanel(chart, invoke, context, redraw) {
     Object.assign(part, { unit: 'price', value: target.price })
     save(p)
   })
-  return { selected, update, lines: () => draft }
+  function summary(p) {
+    return '止盈 ' + modes[p.tp.mode] + ' · 止损 ' + modes[p.sl.mode]
+  }
+  return { selected, summary, update, lines: () => draft }
 }

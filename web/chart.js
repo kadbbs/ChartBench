@@ -429,6 +429,7 @@ export function graph() {
   return {
     levels,
     yForPrice: (price) => (mode ? line : candle).priceToCoordinate(+price),
+    canMarkPrice: (x) => !tool && head && x >= 0 && x < ts.width(),
     priceForY: (y) =>
       y >= 0 && y < panes[0].getHeight()
         ? (mode ? line : candle).coordinateToPrice(y)

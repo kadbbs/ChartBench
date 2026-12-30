@@ -42,14 +42,22 @@ const panel = guardPanel(
   redrawLevels,
 )
 function redrawLevels() {
-  const rows = [...current, ...panel.lines()]
+  const rows = marked ? [...current] : [...current, ...panel.lines()]
   if (
     chasing &&
     (!chasing.clientOid ||
       !current.some((x) => x.clientOid === chasing.clientOid))
   )
     rows.push(chasing)
-  chart.levels(visible ? rows : [])
+  const levels = visible ? rows : []
+  if (marked)
+    levels.push({
+      key: 'marked',
+      price: marked.price,
+      title: '选价',
+      color: '#87b4ff',
+    })
+  chart.levels(levels)
 }
 $('lines').onclick = () => {
   visible = !visible
@@ -324,6 +332,7 @@ function setState() {
   $('setLev').disabled = busy || !mode
   $('refresh').disabled = $('lookup').disabled = busy || !mode
   updateSubmit()
+  if (marked) markState()
   $('state').textContent = live ? '实时行情' : '行情未连接'
   $('state').className = live ? 'up' : 'down'
 }
@@ -498,6 +507,128 @@ function updateTicket() {
     (closing && $('position').value === 'one' ? ' · 只减仓' : '')
   $('submit').classList.toggle('red', side === 'sell')
 }
+// A secondary click only selects a level. The dialog owns the draft until submission.
+let marked
+const markDialog = $('markDialog')
+function markState() {
+  $('markSend').disabled = !mode || !live || busy || !$('markQty').value.trim()
+}
+function markIntent(id) {
+  const [direction, reduce, title] = intents[id]
+  const perp = $('venue').value === 'PERP'
+  const kind = perp && !reduce ? $('sizeMode').value : 'base'
+  const key = sizeKey() + '.' + (reduce ? 'close' : kind)
+  if (marked.key !== key) {
+    $('markQty').value =
+      key === quantityKey ? $('qty').value : localStorage.getItem(key) || ''
+  }
+  const protection =
+    perp && !reduce && ['BTCUSDT', 'ETHUSDT'].includes(asset.symbol)
+      ? panel.selected(direction)
+      : undefined
+  const leverage = $('leverage').value
+  Object.assign(marked, {
+    key,
+    side: direction,
+    reduce,
+    sizeMode: kind,
+    leverage,
+    protection,
+  })
+  for (const b of $('markChoices').children)
+    b.setAttribute('aria-pressed', String(b.value === id))
+  $('markUnit').textContent =
+    kind === 'margin'
+      ? '保证金 USDT × ' + (leverage || '—')
+      : kind === 'quote'
+        ? '名义金额 USDT'
+        : '数量 ' + asset.base
+  $('markNote').textContent = [
+    !mode ? '请先连接 API' : '',
+    perp
+      ? $('position').value === 'one'
+        ? reduce
+          ? '单向 · 只减仓'
+          : '单向持仓'
+        : '双向持仓'
+      : '',
+    protection ? panel.summary(protection) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  $('markSend').textContent =
+    (mode === 'live' ? '实盘' : '模拟盘') +
+    ' · 挂单' +
+    (perp ? title : direction === 'buy' ? '买入' : '卖出')
+  $('markSend').classList.toggle('red', direction === 'sell')
+  markState()
+}
+$('plot').addEventListener('contextmenu', (e) => {
+  e.preventDefault()
+  if (busy || !asset || marked || !live) return
+  const rect = $('plot').getBoundingClientRect()
+  if (!chart.canMarkPrice(e.clientX - rect.left)) return
+  const value = chart.priceForY(e.clientY - rect.top)
+  if (!(value > 0)) return
+  const price = value.toFixed(asset.precision)
+  if (!(Number(price) > 0)) return
+  marked = { price }
+  const perp = $('venue').value === 'PERP'
+  $('markTitle').textContent = asset.symbol + (perp ? ' · 永续' : ' · 现货')
+  $('markPrice').textContent = price + ' USDT'
+  $('markChoices').replaceChildren()
+  let active
+  for (const [id, [direction, reduce, title]] of Object.entries(intents)) {
+    if (!perp && reduce) continue
+    const b = document.createElement('button')
+    b.value = id
+    b.textContent = perp ? title : direction === 'buy' ? '买入' : '卖出'
+    b.classList.toggle('red', direction === 'sell')
+    b.onclick = () => markIntent(id)
+    $('markChoices').append(b)
+    if (side === direction && closing === reduce) active = id
+  }
+  markIntent(active)
+  redrawLevels()
+  markDialog.showModal()
+  const { offsetWidth: w, offsetHeight: h } = markDialog
+  markDialog.style.left =
+    Math.max(6, Math.min(e.clientX + 10, rect.right - w - 6)) + 'px'
+  markDialog.style.top =
+    Math.max(6, Math.min(e.clientY + 10, innerHeight - h - 8)) + 'px'
+})
+$('markQty').oninput = markState
+$('markClose').onclick = () => markDialog.close()
+markDialog.onclick = (e) => {
+  if (e.target === markDialog) markDialog.close()
+}
+markDialog.onclose = () => {
+  marked = null
+  redrawLevels()
+}
+$('markSend').onclick = () => {
+  if (!marked || !markDialog.open || busy || !live || !mode) return
+  const { key, ...draft } = marked
+  const qty = $('markQty').value.trim()
+  markDialog.close()
+  act(async () => {
+    const result = await invoke('place', {
+      ...draft,
+      qty,
+      positionMode: $('position').value,
+      frame,
+      orderType: 'chart',
+    })
+    $('clientOid').value = result.clientOid
+    showManual({ ...result, symbol: asset.symbol })
+    if (key === quantityKey) $('qty').value = qty
+    try {
+      localStorage.setItem(key, qty)
+    } catch {}
+    await loadOrders()
+  })
+}
+
 const cells = []
 for (let i = 0; i < 10; i++) {
   const row = document.createElement('button')

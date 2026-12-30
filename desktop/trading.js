@@ -437,6 +437,9 @@ export class Trading {
       if (action === 'place') {
         const spec = await a.rules(market)
         const join = data.orderType === 'join'
+        const marked = data.orderType === 'chart'
+        const single = join || marked
+        if (marked) data = { ...data, orderType: 'limit', postOnly: true }
         const checkAccount = async () => {
           await verifyLeverage(a, market, data)
           await checkIntent(a, market, data)
@@ -473,7 +476,8 @@ export class Trading {
         const plan = data.protection
           ? await a.guard.prepare(market, data, spec, price)
           : null
-        if (join) {
+        if (single) {
+          if (marked) await checkAccount()
           a.manual = { clientOid: order.clientOid }
         } else {
           if (
@@ -495,7 +499,7 @@ export class Trading {
             order,
           )
           const ack = { clientOid: order.clientOid, orderId: result?.orderId }
-          if (!join) return ack
+          if (!single) return ack
           const snapshot = a.manual.status
             ? null
             : await a.lookup(order.clientOid).catch(() => null)
@@ -508,7 +512,7 @@ export class Trading {
           return {
             clientOid: order.clientOid,
             error: err.message,
-            ...(join ? { price: order.price, status: a.manual.status } : {}),
+            ...(single ? { price: order.price, status: a.manual.status } : {}),
           }
         }
       }

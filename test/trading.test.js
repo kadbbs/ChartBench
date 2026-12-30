@@ -338,3 +338,52 @@ test('manual join uses latest bid after account checks without a dialog, never r
   await assert.rejects(t.run('place', input), /stale/)
   assert.equal(orders.length, 1)
 })
+
+test('chart order keeps selected level for USDT sizing, forces maker and rejects excess closes', async () => {
+  const t = new Trading(new Map([['p', perp]]), () =>
+    assert.fail('unexpected preview'),
+  )
+  const sent = []
+  t.account = {
+    mode: 'demo',
+    rules: async () => rule,
+    guard: {
+      positions: async () => [
+        { holdMode: 'one_way_mode', posSide: 'long', available: '0.001' },
+      ],
+    },
+    call: async (method, path, data) => {
+      sent.push(data)
+      return { orderId: 'order' }
+    },
+    lookup: async () => ({ status: 'cancelled' }),
+  }
+  const input = {
+    id: 'p',
+    mode: 'demo',
+    orderType: 'chart',
+    postOnly: false,
+    price: '50000.00',
+    positionMode: 'one',
+    side: 'buy',
+    reduce: false,
+    sizeMode: 'quote',
+    qty: '100',
+  }
+  const response = await t.run('place', input)
+  assert.equal(response.status, 'cancelled')
+  assert.equal(sent[0].timeInForce, 'post_only')
+  assert.equal(sent[0].price, input.price)
+  assert.equal(sent[0].qty, '0.002')
+  await assert.rejects(
+    t.run('place', {
+      ...input,
+      side: 'sell',
+      reduce: true,
+      sizeMode: 'base',
+      qty: '0.002',
+    }),
+    /超过可平/,
+  )
+  assert.equal(sent.length, 1)
+})

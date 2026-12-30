@@ -81,7 +81,7 @@
         </div>
         <div id="depth"></div>
         <div class="heading">
-          <b id="orderScope"></b>
+          <b id="orderScope"></b><small id="markHint">图上右键挂单</small>
           <div class="grow"></div>
           <select aria-label="持仓模式" hidden id="position">
             <option value="hedge">双向持仓</option>
@@ -176,6 +176,25 @@
       <div class="grow"></div>
       TradingView Lightweight Charts™ © 2026 TradingView, Inc.
     </footer>
+    <dialog id="markDialog" aria-labelledby="markTitle">
+      <div class="heading">
+        <b id="markTitle"></b>
+        <div class="grow"></div>
+        <button id="markClose" aria-label="取消图上挂单">✕</button>
+      </div>
+      <div id="markBody">
+        <div class="markQuote">
+          <strong id="markPrice"></strong><span>Post Only · 仅一次</span>
+        </div>
+        <div class="choice" id="markChoices"></div>
+        <label
+          ><span id="markUnit"></span
+          ><input id="markQty" inputmode="decimal" placeholder="输入数量"
+        /></label>
+        <small id="markNote"></small>
+        <button id="markSend" disabled></button>
+      </div>
+    </dialog>
     <dialog id="indDialog" aria-labelledby="indTitle">
       <div class="heading">
         <b id="indTitle">技术指标</b>

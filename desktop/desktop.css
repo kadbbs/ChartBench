@@ -502,3 +502,62 @@ dialog {
     margin-left: auto;
   }
 }
+#markHint {
+  color: var(--muted);
+  font-size: 11px;
+}
+#markDialog {
+  margin: 0;
+  width: 322px;
+  box-shadow: 0 10px 34px #0008;
+}
+#markDialog::backdrop {
+  background: transparent;
+}
+#markBody {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+.markQuote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+#markPrice {
+  font-size: 17px;
+  color: #94b9ff;
+}
+#markChoices {
+  gap: 5px;
+}
+#markChoices button {
+  padding: 0 6px;
+  font-size: 13px;
+}
+#markChoices [aria-pressed='true'],
+#markSend {
+  background: #138a70;
+  color: white;
+}
+#markChoices .red[aria-pressed='true'],
+#markSend.red {
+  background: #ce4357;
+}
+#markSend {
+  height: 38px;
+  font-weight: 600;
+}
+#markQty {
+  width: 136px;
+  text-align: right;
+}
+#markNote {
+  color: #aec2dc;
+  line-height: 1.5;
+}
+#markNote:empty {
+  display: none;
+}
