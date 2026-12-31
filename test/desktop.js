@@ -107,6 +107,39 @@ try {
     await page.fill('#' + name, 'fixture')
   await page.click('#connect')
   await page.waitForSelector('#settingsDialog', { state: 'hidden' })
+  // Keep the HTTP response stale. Only the private channel can satisfy these.
+  await page.waitForSelector('.holding')
+  await app.evaluate(() => {
+    const row = globalThis.mockPositions[0]
+    globalThis.channels.position({
+      ...row,
+      size: '0',
+      positionStatus: 'ended',
+      updatedTime: '100',
+    })
+  })
+  await page.waitForSelector('.holding', { state: 'detached' })
+  await app.evaluate(() => {
+    const { category, total, ...row } = globalThis.mockPositions[0]
+    globalThis.channels.position({
+      ...row,
+      size: '0.005',
+      available: '0.004',
+      updatedTime: '101',
+    })
+  })
+  await page.waitForSelector('.holdingInfo:has-text("可平 0.004")')
+  assert.match(await page.innerText('.holdingInfo'), /多 0\.005/)
+  await page.waitForSelector('.holdingInfo:has-text("≈")')
+  await app.evaluate(() => {
+    const row = globalThis.mockPositions[0]
+    globalThis.channels.position({
+      ...row,
+      size: row.total,
+      updatedTime: '102',
+    })
+  })
+  await page.waitForSelector('.holdingInfo:has-text("可平 0.01")')
   await page.click('#reviewOpen')
   await page.waitForSelector('#fillList .fillRow')
   assert.match(await page.innerText('#reviewStats'), /12.34/)

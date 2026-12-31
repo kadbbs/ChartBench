@@ -1,3 +1,4 @@
+import { PositionView } from './position-view.js'
 import { decimal, orderDraft } from './trading.js'
 import { streams } from './streams.js'
 
@@ -240,29 +241,49 @@ export class Protection {
   entries = new Map()
   exits = new Map()
   plans = new Set()
+  views = new Map()
+  view(symbol) {
+    if (!this.views.has(symbol)) this.views.set(symbol, new PositionView())
+    return this.views.get(symbol)
+  }
   constructor(account, notify, atr, stopChase, connect = streams) {
     Object.assign(this, { account, notify, atr, stopChase })
-    this.closeStream = connect(account, null, {
-      ready: () => {
-        this.online = true
-        notify({ refresh: true, online: true })
-      },
-      update: (row, topic) => this.event(row, topic),
-      stop: () => {
-        if (this.closed) return
-        this.online = false
-        for (const p of this.plans)
-          this.halt(p, '私有通道断开，停止追加止盈，请核对持仓')
-        notify({
-          online: false,
-          warning: '私有通道异常，请核对委托及保护单并重新连接 API',
-        })
-      },
-    })
+    let delay = 1500
+    const start = () => {
+      this.closeStream = connect(account, null, {
+        ready: () => {
+          if (this.closed || this.retry) return
+          delay = 1500
+          this.online = true
+          notify({ refresh: true, online: true })
+        },
+        update: (row, topic) => {
+          if (!this.retry) this.event(row, topic)
+        },
+        stop: () => {
+          if (this.closed || this.retry) return
+          this.online = false
+          this.retry = setTimeout(() => {
+            this.closeStream()
+            this.retry = null
+            if (!this.closed) start()
+          }, delay)
+          delay = Math.min(delay * 2, 30000)
+          for (const p of this.plans)
+            this.halt(p, '私有通道断开，停止追加止盈，请核对持仓')
+          notify({
+            online: false,
+            warning: '私有通道异常，正在重连，请核对委托及保护单',
+          })
+        },
+      })
+    }
+    start()
   }
   close() {
     this.closed = true
     this.online = false
+    clearTimeout(this.retry)
     clearTimeout(this.timer)
     this.closeStream()
   }
@@ -441,7 +462,7 @@ export class Protection {
         this.notify({ manual: { ...manual } })
       }
     }
-    this.refresh()
+    if (topic !== 'position') this.refresh()
     // Position pushes can omit category. BTCUSDT and ETHUSDT here are USDT perpetual positions.
     if (
       row.category?.toUpperCase() !== future &&
@@ -470,7 +491,38 @@ export class Protection {
       return
     }
     if (topic === 'position') {
-      if (Number.isFinite(Number(row.unrealisedPnl)))
+      const view = this.view(row.symbol)
+      const previous = view.positions.find((p) => p.posSide === row.posSide)
+      const accepted = view.push(row)
+      const current = view.positions.find((p) => p.posSide === row.posSide)
+      const changed =
+        accepted &&
+        (!previous ||
+          !current ||
+          [
+            'positionId',
+            'createdTime',
+            'holdMode',
+            'marginMode',
+            'avgPrice',
+            'available',
+            'total',
+          ].some((k) => previous[k] !== current[k]))
+      if (changed) {
+        this.notify({
+          symbol: row.symbol,
+          detail: { positions: view.positions, strategies: view.strategies },
+        })
+        this.refresh()
+      } else if (
+        current &&
+        row.unrealisedPnl != null &&
+        Number.isFinite(+row.unrealisedPnl) &&
+        (accepted ||
+          (row.size == null &&
+            row.total == null &&
+            !(+row.updatedTime < +current.updatedTime)))
+      ) {
         this.notify({
           pnl: {
             symbol: row.symbol,
@@ -478,6 +530,9 @@ export class Protection {
             value: row.unrealisedPnl,
           },
         })
+      } else if (!accepted) {
+        this.refresh()
+      }
       for (const p of this.plans) {
         if (
           p.market.symbol !== row.symbol ||
@@ -486,7 +541,10 @@ export class Protection {
           continue
         if (Number(row.updatedTime) < p.updated) continue
         if (row.updatedTime) p.updated = Number(row.updatedTime)
-        const size = decimal(row.size)
+        const quantity =
+          row.positionStatus === 'ended' ? '0' : (row.size ?? row.total)
+        if (quantity == null) continue
+        const size = decimal(quantity)
         if (size === 0n && (p.filled || p.size)) {
           this.halt(p, '持仓已平，正在清理相关委托')
           this.cleanup(p)

@@ -37,6 +37,20 @@ const feeds = sources().filter((s) => s.venue === 'BITGET')
 for (const config of feeds) {
   const engine = new Engine([{ ...config, lazy: true }])
   const hub = new Gateway(engine)
+  if (config.market === 'PERP')
+    engine.on('quote', (id, quote) => {
+      const sender = window?.webContents
+      if (
+        !sender ||
+        sender.isDestroyed() ||
+        streamsByWindow.get(sender)?.activeId !== id ||
+        !(Math.abs(Date.now() - quote.ts) < 5000)
+      )
+        return
+      const view = trading.account?.guard?.views.get(markets.get(id)?.symbol)
+      if (!view?.positions.length) return
+      for (const pnl of view.mark(quote.mark)) sender.send('account', { pnl })
+    })
   for (const [id, item] of engine.instruments) {
     instruments.set(id, item)
     markets.set(id, {
@@ -306,6 +320,12 @@ ipcMain.handle('trade', async (e, action, data) => {
       const a = trading.account,
         market = markets.get(data.id)
       if (!a || a.mode !== data.mode || !market) throw Error('交易环境不可用')
+      const view =
+        market.category === categories.PERP && data.display
+          ? a.guard.view(market.symbol)
+          : null
+      const revision = view?.revision
+      const request = view && ++view.snapshotId
       const [orders, detail] = await Promise.all([
         a.pending(market),
         a.guard
@@ -315,6 +335,14 @@ ipcMain.handle('trade', async (e, action, data) => {
       for (const order of orders) {
         order.makerTarget = a.guard.exits.has(order.clientOid)
         order.protectedEntry = a.guard.entries.has(order.clientOid)
+      }
+      if (view) {
+        if (request === view.snapshotId && detail.positions) {
+          view.reconcile(detail.positions, revision)
+          view.strategies = detail.strategies
+        }
+        detail.positions = view.positions
+        detail.strategies = view.strategies
       }
       const audit = detail.positions ? a.guard.audit(market, detail) : undefined
       return {
@@ -355,8 +383,9 @@ ipcMain.handle('trade', async (e, action, data) => {
       account.guard = new Protection(
         account,
         (d) => {
-          if (account === trading.account && !e.sender.isDestroyed())
-            e.sender.send('account', d)
+          if (account !== trading.account || e.sender.isDestroyed()) return
+          if (d.detail) d.detail.zones = positionZones(d.detail)
+          e.sender.send('account', d)
         },
         (id, frame) =>
           atr14(

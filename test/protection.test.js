@@ -355,3 +355,38 @@ test('conditional close waits for executable bid and checks position identity be
     guard.close()
   }
 })
+
+test('private reconnect reconciles display state without resuming stopped plans', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const events = [],
+    streams = []
+  let closed = 0
+  const guard = new Protection(
+    {},
+    (d) => events.push(d),
+    null,
+    () => {},
+    (_, __, sink) => {
+      streams.push(sink)
+      sink.ready()
+      return () => {
+        closed++
+      }
+    },
+  )
+  const p = plan()
+  guard.plans.add(p)
+  streams[0].stop()
+  streams[0].stop()
+  assert.equal(guard.online, false)
+  t.mock.timers.tick(1500)
+  assert.equal(streams.length, 2)
+  assert.equal(closed, 1)
+  assert.equal(guard.online, true)
+  assert.equal(p.halted, true)
+  assert.deepEqual(events.at(-1), { refresh: true, online: true })
+  streams[1].stop()
+  guard.close()
+  t.mock.timers.tick(30000)
+  assert.equal(streams.length, 2)
+})

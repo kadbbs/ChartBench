@@ -146,13 +146,26 @@ function warn(text) {
 }
 api.account?.((data) => {
   if (!mode) return
-  if (data.pnl?.symbol === asset.symbol) {
+  if (data.online && $('privateWarning').textContent.startsWith('私有通道异常'))
+    warn('')
+  if (
+    asset.feed === 'BITGET:PERP' &&
+    data.detail &&
+    data.symbol === asset.symbol
+  ) {
+    const { positions, strategies, zones } = data.detail
+    renderDetails(positions, strategies, zones)
+  }
+  if (asset.feed === 'BITGET:PERP' && data.pnl?.symbol === asset.symbol) {
     const entry = current.find(
       (x) => x.field === 'position' && x.row.posSide === data.pnl.posSide,
     )
     if (entry) {
       strip.pnl(data.pnl)
-      entry.title = entry.base + ' · 浮盈亏 ' + data.pnl.value + ' USDT'
+      const label =
+        '浮盈亏 ' + (data.pnl.estimated ? '≈' : '') + data.pnl.value + ' USDT'
+      entry.title = entry.base + ' · ' + label
+      entry.pnlLabel.textContent = label
       redrawLevels()
     }
   }
@@ -173,9 +186,11 @@ api.account?.((data) => {
 })
 let guards = []
 function renderDetails(positions = [], strategies = [], zones = {}) {
+  current = current.filter((item) => item.field === 'price')
   guards = strategies
   strip.update(positions, asset)
   const box = $('orderList')
+  for (const line of box.querySelectorAll('.positionRow')) line.remove()
   if (positions.length || strategies.length)
     box.querySelector('.empty')?.remove()
   for (const row of positions) {
@@ -189,9 +204,14 @@ function renderDetails(positions = [], strategies = [], zones = {}) {
       (row.avgPrice ?? '—') +
       ' · 可平 ' +
       row.available +
-      ' · 浮盈亏 ' +
+      ' · '
+    const pnlLabel = document.createElement('span')
+    pnlLabel.textContent =
+      '浮盈亏 ' +
+      (row.estimated ? '≈' : '') +
       (row.unrealisedPnl ?? '—') +
       ' USDT'
+    line.append(pnlLabel)
     const btn = document.createElement('button')
     btn.textContent = '平仓'
     btn.className = 'positionClose'
@@ -205,12 +225,11 @@ function renderDetails(positions = [], strategies = [], zones = {}) {
         field: 'position',
         zone: zones[row.posSide],
         base: title,
+        pnlLabel,
         price: row.avgPrice,
         title:
           title +
-          (row.unrealisedPnl != null
-            ? ' · 浮盈亏 ' + row.unrealisedPnl + ' USDT'
-            : ''),
+          (row.unrealisedPnl != null ? ' · ' + pnlLabel.textContent : ''),
         color: '#65a3ff',
         lineStyle: 0,
       })
@@ -617,17 +636,18 @@ function protectPosition(row, field, price, entry = false) {
     return
   }
   act(async () => {
+    let result
     try {
-      const r = await invoke('setGuard', { field, price, entry, anchor: row })
-      if (!r.skipped)
-        message(
-          r.verified
-            ? '已核实整仓保护价 ' + r.price
-            : '未核实保护单，请先检查交易所委托，勿重复提交。',
-          !r.verified,
-        )
+      result = await invoke('setGuard', { field, price, entry, anchor: row })
+      if (result.skipped) return
+      message(
+        result.verified
+          ? '已核实整仓保护价 ' + result.price
+          : '未核实保护单，请先检查交易所委托，勿重复提交。',
+        !result.verified,
+      )
     } finally {
-      await loadOrders()
+      if (!result?.skipped) await loadOrders()
     }
   })
 }
@@ -755,8 +775,9 @@ function lineAction(type, item, price) {
         ? 'cancel'
         : 'cancelProtection'
   act(async () => {
+    let result
     try {
-      const result = await invoke(action, {
+      result = await invoke(action, {
         orderId: item.row.orderId,
         previous: item.price,
         field: item.field,
@@ -772,7 +793,7 @@ function lineAction(type, item, price) {
           !result.verified,
         )
     } finally {
-      await loadOrders()
+      if (!result?.skipped) await loadOrders()
     }
   })
 }
@@ -1255,7 +1276,7 @@ function selectAsset(id) {
   draw()
   setState()
 }
-function renderOrders(rows) {
+function renderOrders(rows, withDetails = false) {
   current = rows
     .filter((r) => +r.price > 0)
     .map((r) => ({
@@ -1270,7 +1291,7 @@ function renderOrders(rows) {
         r.qty,
       color: r.makerTarget || r.side === 'buy' ? '#24c7a0' : '#fd6779',
     }))
-  redrawLevels()
+  if (!withDetails) redrawLevels()
   const box = $('orderList')
   box.replaceChildren()
   if (!rows.length) {
@@ -1351,9 +1372,9 @@ async function loadOrders() {
   const n = ++generation
   const id = asset.id
   try {
-    const result = await invoke('snapshot')
+    const result = await invoke('snapshot', { display: true })
     if (n !== generation || id !== asset.id || !mode) return
-    renderOrders(result.orders)
+    renderOrders(result.orders, true)
     renderDetails(result.positions, result.strategies, result.zones)
     $('audit').textContent = result.audit || ''
     $('audit').hidden = !result.audit

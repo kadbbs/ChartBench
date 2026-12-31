@@ -431,27 +431,32 @@ const fieldsFor = {
     'slLimitPrice',
   ],
 }
+function checkedPrice(price, spec) {
+  const target = decimal(price, spec ? Number(spec.pricePrecision) : 18)
+  if (!target) throw Error('价格必须大于零')
+  checkStep(target, spec?.priceMultiplier)
+  return target
+}
 async function amend(a, market, data, confirm, env, stillActive) {
   const { orderId, field, price } = data
   const ordinary = field === 'price'
   if (!orderId || !['price', 'takeProfit', 'stopLoss'].includes(field))
     throw Error('无效改价')
-  const spec = await a.rules(market)
-  const target = decimal(price, Number(spec.pricePrecision))
-  if (!target) throw Error('价格必须大于零')
-  checkStep(target, spec.priceMultiplier)
-  const fetchRow = async () => {
-    const list = ordinary
-      ? await a.pending(market)
-      : await a.guard.strategies(market)
-    return list.find(
+  const view = !ordinary && a.guard.views?.get(market.symbol)
+  const spec = view ? a.sizeRules?.get(data.id) : await a.rules(market)
+  const target = checkedPrice(price, spec)
+  const findRow = (list) =>
+    list.find(
       (r) =>
         r.orderId === orderId &&
         r.symbol === market.symbol &&
         r.category?.toUpperCase() === market.category,
     )
-  }
-  const row = await fetchRow()
+  const fetchRow = async () =>
+    findRow(
+      ordinary ? await a.pending(market) : await a.guard.strategies(market),
+    )
+  const row = view ? findRow(view.strategies) : await fetchRow()
   if (
     !row ||
     !row[field] ||
@@ -502,7 +507,11 @@ async function amend(a, market, data, confirm, env, stillActive) {
     ))
   )
     return { skipped: true }
-  const current = await fetchRow()
+  const [current, freshSpec] = await Promise.all([
+    fetchRow(),
+    view ? a.rules(market) : spec,
+  ])
+  checkedPrice(price, freshSpec)
   const fields = ordinary ? fieldsFor.price : fieldsFor.protection
   if (!stillActive() || !current || fields.some((k) => current[k] !== row[k]))
     throw Error('确认期间委托发生变化，未提交改价，请刷新')
@@ -615,6 +624,7 @@ const samePosition = (p, expected) =>
     'positionId',
     'createdTime',
     'holdMode',
+    'marginMode',
     'total',
   ].every((k) => expected[k] === undefined || p[k] === expected[k])
 export async function positionFor(a, market, expected) {
@@ -623,9 +633,10 @@ export async function positionFor(a, market, expected) {
     !['long', 'short'].includes(expected.posSide)
   )
     throw Error('仅限永续仓位')
-  const matches = (await a.guard.positions(market)).filter(
-    (p) => p.posSide === expected.posSide,
-  )
+  return matchPosition(await a.guard.positions(market), expected)
+}
+function matchPosition(rows, expected) {
+  const matches = rows.filter((p) => p.posSide === expected.posSide)
   const pos = matches[0]
   if (
     matches.length !== 1 ||
@@ -655,8 +666,15 @@ function validateGuardPrice(pos, field, price, ref) {
 async function setGuard(a, market, data, confirm, env, active) {
   const { field } = data
   if (!['takeProfit', 'stopLoss'].includes(field)) throw Error('保护类型无效')
-  const spec = await a.rules(market)
-  const pos = await positionFor(a, market, data.anchor)
+  // A chart drag already has a main-process snapshot. It can describe the
+  // confirmation immediately, but never authorizes a write by itself.
+  const view =
+    market.category === categories.PERP && a.guard.views?.get(market.symbol)
+  const spec =
+    view && !data.entry ? a.sizeRules?.get(data.id) : await a.rules(market)
+  const pos = view
+    ? matchPosition(view.positions, data.anchor)
+    : await positionFor(a, market, data.anchor)
   const long = pos.posSide === 'long',
     side = long ? 'sell' : 'buy',
     tp = field === 'takeProfit'
@@ -670,12 +688,10 @@ async function setGuard(a, market, data, confirm, env, active) {
       ((decimal(pos.avgPrice) + (long ? step - 1n : 0n)) / step) * step,
     )
   }
-  const target = decimal(price, Number(spec.pricePrecision))
-  if (!target) throw Error('价格无效')
-  checkStep(target, spec.priceMultiplier)
-  validateGuardPrice(pos, field, target, pos.markPrice)
-  async function existing() {
-    const list = (await a.guard.strategies(market)).filter(
+  const target = checkedPrice(price, spec)
+  if (!view) validateGuardPrice(pos, field, target, pos.markPrice)
+  function selectGuard(rows) {
+    const list = rows.filter(
       (r) =>
         r.type !== 'trailing_stop' &&
         (!['long', 'short'].includes(r.posSide) || r.posSide === pos.posSide),
@@ -692,7 +708,8 @@ async function setGuard(a, market, data, confirm, env, active) {
       throw Error('存在分批或方向不明的保护单，请逐单调整')
     return row
   }
-  const old = await existing()
+  const existing = async () => selectGuard(await a.guard.strategies(market))
+  const old = view ? selectGuard(view.strategies) : await existing()
   const prefix = tp ? 'tp' : 'sl'
   let body
   if (old) {
@@ -746,8 +763,12 @@ async function setGuard(a, market, data, confirm, env, active) {
   ].join('\n')
   if (!(await confirm(env + ' · 确认整仓' + label, note)))
     return { skipped: true }
-  const next = await existing()
-  const again = await positionFor(a, market, pos)
+  const [next, again, freshSpec] = await Promise.all([
+    existing(),
+    positionFor(a, market, pos),
+    view ? a.rules(market) : spec,
+  ])
+  checkedPrice(price, freshSpec)
   if (
     !active() ||
     ['orderId', ...fieldsFor.protection].some((k) => old?.[k] !== next?.[k])

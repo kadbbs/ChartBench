@@ -317,3 +317,56 @@ test('hedge short protection buys to close and rechecks mark before submitting',
   await assert.rejects(trading.run('setGuard', data), /低于/)
   assert.equal(posts.length, 1)
 })
+
+test('chart protection confirms before any network read and cancel does no I/O', async () => {
+  for (const action of ['amend', 'setGuard']) {
+    const { trading, protection, pos, posts } = suite()
+    protection.tpslMode = 'full'
+    protection.slTriggerBy = 'mark'
+    pos.markPrice = '50100'
+    const a = trading.account
+    a.guard.views = new Map([
+      [
+        market.symbol,
+        { positions: [{ ...pos }], strategies: [{ ...protection }] },
+      ],
+    ])
+    const reads = []
+    for (const [owner, key] of [
+      [a, 'rules'],
+      [a.guard, 'positions'],
+      [a.guard, 'strategies'],
+    ]) {
+      const read = owner[key]
+      owner[key] = (...params) => {
+        reads.push(key)
+        return read(...params)
+      }
+    }
+    const input = {
+      ...args,
+      anchor: { ...pos },
+      field: 'stopLoss',
+      previous: '49000',
+      price: '49500',
+    }
+    let dialogs = 0
+    trading.confirm = async () => {
+      dialogs++
+      return false
+    }
+    const cancelled = trading.run(action, input)
+    assert.equal(dialogs, 1)
+    assert.equal((await cancelled).skipped, true)
+    assert.deepEqual(reads, [])
+    trading.confirm = async () => {
+      assert.equal(reads.length, 0)
+      protection.takeProfit = '54000'
+      return true
+    }
+    await assert.rejects(trading.run(action, input), /变化/)
+    assert.ok(reads.includes('strategies') && reads.includes('rules'))
+    if (action === 'setGuard') assert.ok(reads.includes('positions'))
+    assert.equal(posts.length, 0)
+  }
+})

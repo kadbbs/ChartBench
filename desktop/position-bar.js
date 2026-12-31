@@ -27,10 +27,14 @@ export function positionBar({ close, protect, more, stop }) {
       '分'
     )
   }
-  function paintPnl(entry, value) {
+  function paintPnl(entry, value, estimated) {
+    entry.pnl.title = estimated
+      ? '按图表标记价估算，实际以账户为准'
+      : '账户浮盈亏'
     entry.pnl.className = +value > 0 ? 'up' : +value < 0 ? 'down' : ''
     entry.pnl.textContent =
       '浮盈亏 ' +
+      (estimated ? '≈' : '') +
       (value == null
         ? '—'
         : (+value > 0 ? '+' : '') + Number(value).toFixed(3)) +
@@ -108,7 +112,7 @@ export function positionBar({ close, protect, more, stop }) {
         row.total
       e.detail.textContent = '均价 ' + row.avgPrice + ' · 可平 ' + row.available
       e.age.textContent = duration(row)
-      paintPnl(e, row.unrealisedPnl)
+      paintPnl(e, row.unrealisedPnl, row.estimated)
     }
     for (const [id, e] of rows)
       if (!keep.has(id)) {
@@ -132,7 +136,7 @@ export function positionBar({ close, protect, more, stop }) {
     state,
     pnl(d) {
       for (const e of rows.values())
-        if (e.row.posSide === d.posSide) paintPnl(e, d.value)
+        if (e.row.posSide === d.posSide) paintPnl(e, d.value, d.estimated)
     },
     progress(text) {
       progress.hidden = !text
