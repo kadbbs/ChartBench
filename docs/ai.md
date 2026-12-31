@@ -1,0 +1,36 @@
+# Pulse 本机只读接口
+
+桌面主窗口打开「AI 接入」，开启本机服务。默认关闭，仅监听 127.0.0.1 随机端口。给每个本机程序创建独立授权，复制令牌到可信客户端的密钥设置。不要把令牌交给模型或提交到仓库。复制会写入系统剪贴板，请注意剪贴板同步与历史记录。
+
+- 行情与指标可在未登录时使用，当前桌面数据源为 Bitget 现货和 USDT 永续。市场行情独立于模拟盘账户。
+- 账户与持仓提供余额、当前持仓、普通挂单和杠杆。复盘单独授权，包含历史成交和 USDT 流水。私有查询使用桌面当前连接的 Bitget 账户，需有相应读取权限。切换或断开账户会撤销包含私有权限的整个令牌。
+- 每个授权有效期为 15 分钟、1 小时或 4 小时，可随时撤销。关闭面板不停止服务，停用服务或退出客户端使全部授权失效。重新启动后需要更新地址与令牌。
+- 拒绝浏览器来源、无令牌和未授权的调用。没有下单、改杠杆、改图表、读取密钥或任意转发交易所请求的接口。接入的本机程序仍可能将查询结果发送给外部模型，请按需授权。
+
+## HTTP
+
+将面板中的地址设置为 PULSE_URL，令牌放入 PULSE_TOKEN 环境变量。可在终端运行以下命令。
+
+```bash
+curl -H "Authorization: Bearer $PULSE_TOKEN" "$PULSE_URL/v1/tools"
+curl -H "Authorization: Bearer $PULSE_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"market.snapshot","arguments":{"id":"BITGET:PERP:BTCUSDT","frames":["1m","5m","15m","1H"]}}' \
+  "$PULSE_URL/v1/call"
+```
+
+工具清单仅列出当前授权的名称、说明与 JSON Schema。调用响应包含 ok、requestId、时间 time（毫秒）、可选的账户环境 mode，以及 data 或 error。K 线时间为秒，最新 K 线可能未收盘。online 表示数据源连接状态，使用前仍应核对数据时间。没有行情时按需订阅，最多等待 8 秒。每个授权最多同时执行 3 个工具，每 10 秒最多接受 40 个请求。请求体上限 16 KiB。
+
+| 权限 | 工具 |
+| --- | --- |
+| 行情 | market.list、market.ticker、market.depth、market.trades、market.candles、market.snapshot |
+| 行情 | indicator.list、indicator.calculate |
+| 账户 | account.balance、account.positions、account.orders、account.leverage |
+| 复盘 | review.month |
+
+复盘传入 id 和 YYYY-MM 格式的 month，按 UTC+8 查询近 90 天内的数据。limit 为返回的各明细列表长度上限，最高 200。统计使用完整可查询区间。SOURCE_UNAVAILABLE 时检查桌面账户权限、月份和行情连接。DATA_NOT_READY 表示未取得行情。失效令牌需要重新授权。
+
+## 内部边界
+
+core/market.js 共享行情引擎和订阅，事件总线转发 market.quote、bar、snapshot、book、trade、status（均带 market. 前缀）。core/reads.js 注册只读能力。core/access.js 校验授权和严格参数，调用后再次检查授权。交易执行仍由主窗口独立控制。
+
+面板显示本次启动最近 60 条授权、撤销和工具调用记录。桌面用户数据目录的 access.jsonl 保存时间、授权名称与编号、权限、环境、动作和结果状态，约 2 MB 轮换，保留一份 .old。不保存令牌、调用参数或查询结果。授权名称请勿填写敏感信息。

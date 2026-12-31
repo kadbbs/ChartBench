@@ -8,7 +8,7 @@ import {
   Trading,
   orderDraft,
   describe,
-} from '../desktop/trading.js'
+} from '../core/trading.js'
 
 const spot = { category: 'SPOT', symbol: 'BTCUSDT' }
 const perp = { ...spot, category: 'USDT-FUTURES' }

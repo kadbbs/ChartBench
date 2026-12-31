@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Protection, protectionPlan, atr14 } from '../desktop/protection.js'
-import { orderDraft } from '../desktop/trading.js'
-import { Chase } from '../desktop/chase.js'
+import { Protection, protectionPlan, atr14 } from '../core/protection.js'
+import { orderDraft } from '../core/trading.js'
+import { Chase } from '../core/chase.js'
 
 const market = { category: 'USDT-FUTURES', symbol: 'BTCUSDT' }
 const spec = {

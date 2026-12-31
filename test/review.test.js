@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { review, summarize } from '../desktop/review.js'
+import { review, summarize } from '../core/review.js'
 const market = { symbol: 'BTCUSDT', category: 'USDT-FUTURES' }
 const now = Date.parse('2026-04-15T00:00:00Z')
 const fill = (id, execPnl, t = now) => ({

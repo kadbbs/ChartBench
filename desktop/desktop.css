@@ -1214,3 +1214,68 @@ body:not(.zen) #stripProgress {
     display: none;
   }
 }
+.observer #aiOpen {
+  display: none;
+}
+#aiOpen.active,
+#aiMode,
+#aiUrl {
+  color: #41cdbb;
+}
+#aiDialog {
+  padding: 18px;
+  width: min(580px, 92vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+#aiDialog p,
+#aiHistory {
+  color: #a7b5ca;
+  line-height: 1.6;
+}
+#aiDialog h4 {
+  margin: 16px 0 8px;
+}
+#aiDialog .aiRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+#aiDialog button {
+  white-space: nowrap;
+}
+#aiDialog input[type='text'],
+#aiLabel {
+  flex: 1;
+}
+#aiDialog input[type='checkbox'] {
+  vertical-align: middle;
+}
+#aiAccess {
+  position: static;
+  background: none;
+  display: block;
+  overflow: visible;
+}
+#aiAccess[hidden] {
+  display: none;
+}
+#aiDialog .aiClient {
+  border-top: 1px solid #334052;
+  padding-top: 8px;
+}
+.aiClient span {
+  flex: 1;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+#aiHistory {
+  font-size: 12px;
+  max-height: 135px;
+  overflow: auto;
+}
+#aiMessage {
+  color: #f4bb54;
+}

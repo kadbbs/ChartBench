@@ -1,9 +1,9 @@
 import { positionZones } from './zones.js'
 import { profile } from '../market/studies.js'
-import { review } from './review.js'
+import { readReview } from '../core/review.js'
 import { windowLayout } from './windows.js'
 import { CredentialStore } from './credentials.js'
-import { watchBest } from './streams.js'
+import { watchBest } from '../core/streams.js'
 import {
   app,
   BrowserWindow,
@@ -17,10 +17,10 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
 import { sources } from '../market/config.js'
-import { Engine } from '../market/engine.js'
-import { Gateway } from '../gateway.js'
-import { Protection, atr14, protectionPlan } from './protection.js'
-import { Chase } from './chase.js'
+import { marketHub } from '../core/market.js'
+import { connections } from './connections.js'
+import { Protection, atr14, protectionPlan } from '../core/protection.js'
+import { Chase } from '../core/chase.js'
 import {
   Trading,
   categories,
@@ -28,38 +28,36 @@ import {
   accountLeverage,
   estimates,
   guardPreview,
-} from './trading.js'
+} from '../core/trading.js'
 
-const instruments = new Map(),
-  markets = new Map(),
-  gateways = new Map()
+const events = new EventEmitter()
 const feeds = sources().filter((s) => s.venue === 'BITGET')
-for (const config of feeds) {
-  const engine = new Engine([{ ...config, lazy: true }])
-  const hub = new Gateway(engine)
-  if (config.market === 'PERP')
-    engine.on('quote', (id, quote) => {
-      const sender = window?.webContents
-      if (
-        !sender ||
-        sender.isDestroyed() ||
-        streamsByWindow.get(sender)?.activeId !== id ||
-        !(Math.abs(Date.now() - quote.ts) < 5000)
-      )
-        return
-      const view = trading.account?.guard?.views.get(markets.get(id)?.symbol)
-      if (!view?.positions.length) return
-      for (const pnl of view.mark(quote.mark)) sender.send('account', { pnl })
-    })
-  for (const [id, item] of engine.instruments) {
-    instruments.set(id, item)
-    markets.set(id, {
-      category: categories[config.market],
-      symbol: item.symbol,
-    })
-    gateways.set(id, hub)
+const hub = marketHub(feeds, events)
+const { instruments, markets, gateways } = hub
+events.on('market.quote', (id, quote) => {
+  if (markets.get(id)?.category !== categories.PERP) return
+  const sender = window?.webContents
+  if (
+    !sender ||
+    sender.isDestroyed() ||
+    streamsByWindow.get(sender)?.activeId !== id ||
+    !(Math.abs(Date.now() - quote.ts) < 5000)
+  )
+    return
+  const view = trading.account?.guard?.views.get(markets.get(id)?.symbol)
+  if (!view?.positions.length) return
+  for (const pnl of view.mark(quote.mark)) sender.send('account', { pnl })
+})
+
+let ai
+ipcMain.handle('ai', async (e, action, data) => {
+  verify(e)
+  try {
+    return await ai.manage(action, data)
+  } catch {
+    return { error: '操作失败，请检查服务状态、账户连接及授权设置。' }
   }
-}
+})
 
 const page = pathToFileURL(path.join(__dirname, 'index.html')).href
 let window, task, credentials, layouts
@@ -94,6 +92,7 @@ function closeSession() {
   trading.account?.quotes?.close()
   trading.account?.guard?.close()
   trading.account = null
+  ai?.close()
 }
 const trading = new Trading(markets, async (message, detail) => {
   const result = await dialog.showMessageBox(window, {
@@ -313,19 +312,13 @@ ipcMain.handle('trade', async (e, action, data) => {
         market = markets.get(data.id)
       if (!a || a.mode !== data.mode || !market)
         throw Error('请连接对应交易账户')
-      if (a.reviewing) throw Error('成交记录正在加载')
-      a.reviewing = true
-      try {
-        return {
-          value: await review(
-            a,
-            market,
-            data.month,
-            () => trading.account === a,
-          ),
-        }
-      } finally {
-        a.reviewing = false
+      return {
+        value: await readReview(
+          a,
+          market,
+          data.month,
+          () => trading.account === a,
+        ),
       }
     }
     if (action === 'snapshot') {
@@ -390,6 +383,7 @@ ipcMain.handle('trade', async (e, action, data) => {
         )
     }
     const value = await trading.run(action, data)
+    if (action === 'disconnect' || action === 'connect') ai.accountChanged()
     if (action === 'connect') {
       const account = trading.account
       account.guard = new Protection(
@@ -476,6 +470,15 @@ app.whenReady().then(() => {
   layouts = windowLayout(app.getPath('userData'))
   window = makeWindow(0)
   const sender = window.webContents
+  ai = connections({
+    hub,
+    account: () => trading.account,
+    file: path.join(app.getPath('userData'), 'access.jsonl'),
+    clipboard,
+    notify: (historyOnly) => {
+      if (!sender.isDestroyed()) sender.send('aiChanged', historyOnly)
+    },
+  })
   window.webContents.on('render-process-gone', closeSession)
   window.on('close', (event) => {
     if (task) {

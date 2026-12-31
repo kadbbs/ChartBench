@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('pulse', {
   ...(location.search
     ? {}
     : {
+        ai: (action, data) => ipcRenderer.invoke('ai', action, data),
+        aiChanged: (handler) =>
+          ipcRenderer.on('aiChanged', (_, historyOnly) => handler(historyOnly)),
         account: (handler) =>
           ipcRenderer.on('account', (_event, data) => handler(data)),
         progress: (handler) =>

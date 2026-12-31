@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PositionView } from '../desktop/position-view.js'
+import { PositionView } from '../core/position-view.js'
 
 const row = {
   symbol: 'BTCUSDT',
