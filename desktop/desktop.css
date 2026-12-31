@@ -395,24 +395,39 @@ dialog {
   color: #1b2130;
   background: #f3bb60;
 }
-#sizing,
 #leverageRow {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
 }
-#sizing label {
-  flex: 1;
-  min-width: 0;
-}
-#sizing input {
-  width: 0;
-}
 #sizeMode {
-  height: 40px;
-  max-width: 47%;
+  display: flex;
+  padding: 3px;
+  background: #10141c;
+  border: 1px solid #293345;
+  border-radius: 7px;
+  margin-bottom: -5px;
+}
+#sizeMode button {
+  flex: 1;
+  height: 27px;
+  padding: 0 3px;
   font-size: 12px;
+  color: #a7b4c6;
+}
+#sizeMode button[aria-pressed='true'] {
+  background: #253c61;
+  color: #c9dfff;
+  font-weight: 600;
+}
+#leverageRow {
+  font-size: 12px;
+}
+#leverageRow input,
+#setLev {
+  height: 30px;
+  padding: 4px 9px;
 }
 #currentLev {
   color: #ffbc6f;
@@ -421,6 +436,10 @@ dialog {
 #leverage {
   width: 70px;
   text-align: right;
+}
+#setLev.pending {
+  background: #50391a;
+  color: #ffcb75;
 }
 #setLev {
   color: #99bcff;

@@ -56,7 +56,15 @@ try {
   assert.equal(await page.innerText('#qtyUnit'), 'USDT')
   await page.click('#sell')
   assert.equal(await page.innerText('#qtyUnit'), 'BTC')
+  assert.equal(await page.isVisible('#leverageRow'), false)
+  assert.equal(await page.isVisible('#sizeMode'), false)
   await page.selectOption('#venue', 'PERP')
+  assert.equal(await page.isVisible('#leverageRow'), true)
+  assert.deepEqual(await page.locator('#sizeMode button').allInnerTexts(), [
+    '币数',
+    '名义 USDT',
+    '成本 USDT',
+  ])
   assert.equal(await page.inputValue('#position'), 'one')
   assert.deepEqual(
     await page.locator('#ticket .choice button').allInnerTexts(),
@@ -65,6 +73,8 @@ try {
   await page.click('#sell')
   assert.match(await page.innerText('#submit'), /开空/)
   await page.click('#closePos')
+  assert.equal(await page.isVisible('#leverageRow'), false)
+  assert.equal(await page.isVisible('#sizeMode'), false)
   assert.equal(await page.isDisabled('#submit'), true)
   assert.equal(await page.getAttribute('#closePos', 'aria-pressed'), 'true')
   await page.waitForSelector('#legend b')
@@ -497,22 +507,29 @@ try {
   await page.click('#types [value="limit"]')
   await page.fill('#price', '50000')
   await page.fill('#qty', '0.002')
-  await page.selectOption('#sizeMode', 'quote')
+  await page.click('#sizeMode [value=quote]')
   assert.equal(await page.inputValue('#qty'), '')
   await page.fill('#qty', '1234')
   await page.click('#sell')
   assert.equal(await page.inputValue('#qty'), '1234')
-  await page.selectOption('#sizeMode', 'margin')
+  await page.click('#sizeMode [value=margin]')
   await page.waitForFunction(
     () => document.querySelector('#leverage').value === '10',
   )
   await page.fill('#qty', '50')
   await page.fill('#leverage', '5')
+  assert.equal(await page.isDisabled('#submit'), true)
+  await page.press('#leverage', 'Enter')
+  assert.equal(await app.evaluate(() => globalThis.lev), '10')
   await page.click('#setLev')
   await page.waitForFunction(
     () => document.querySelector('#currentLev').textContent === '全仓 5×',
   )
   assert.equal(await app.evaluate(() => globalThis.mockOrders.length), 0)
+  await page.waitForSelector(
+    '#estimate:has-text("0.005 BTC"):has-text("名义价值 250 USDT")',
+  )
+  await page.screenshot({ path: '/tmp/pulse-cost.png' })
   await page.click('#submit')
   await page.waitForSelector('.order')
   const opened = await app.evaluate(() => globalThis.mockOrders[0])
@@ -525,9 +542,12 @@ try {
   await page.selectOption('#symbol', 'ETHUSDT')
   assert.equal(await page.inputValue('#qty'), '')
   await page.selectOption('#symbol', 'BTCUSDT')
-  assert.equal(await page.inputValue('#sizeMode'), 'margin')
+  assert.equal(
+    await page.locator('#sizeMode [aria-pressed=true]').getAttribute('value'),
+    'margin',
+  )
   assert.equal(await page.inputValue('#qty'), '50')
-  await page.selectOption('#sizeMode', 'base')
+  await page.click('#sizeMode [value=base]')
   assert.equal(await page.inputValue('#qty'), '0.002')
   await page.click('#buy')
   await page.click('#protect')
@@ -627,7 +647,7 @@ try {
     () => document.querySelector('#keys').textContent === '连接 API',
   )
   assert.deepEqual(errors, [])
-  await page.selectOption('#sizeMode', 'quote')
+  await page.click('#sizeMode [value=quote]')
   assert.equal(await page.inputValue('#qty'), '1234')
   await page.selectOption('#layout', 'quad')
   await page.click('#frames button[value="4H"]')
@@ -667,9 +687,12 @@ try {
   assert.equal(await page.inputValue('#venue'), 'PERP')
   await page.waitForSelector('#symbol option', { state: 'attached' })
   await page.selectOption('#venue', 'PERP')
-  assert.equal(await page.inputValue('#sizeMode'), 'quote')
+  assert.equal(
+    await page.locator('#sizeMode [aria-pressed=true]').getAttribute('value'),
+    'quote',
+  )
   assert.equal(await page.inputValue('#qty'), '1234')
-  await page.selectOption('#sizeMode', 'margin')
+  await page.click('#sizeMode [value=margin]')
   assert.equal(await page.inputValue('#qty'), '50')
   await page.click('#closePos')
   assert.equal(await page.inputValue('#qty'), '0.001')

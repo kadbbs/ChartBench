@@ -203,6 +203,7 @@ test('USDT sizing rounds down to lot, distinguishes leveraged margin and notiona
   const sized = openingSize(perp, margin, spec, '50000')
   assert.equal(sized.input.qty, '0.0245')
   assert.match(sized.detail, /1230 USDT/)
+  assert.equal(sized.notional, '1225')
   assert.throws(() =>
     openingSize(perp, { ...margin, leverage: '51' }, spec, '50000'),
   )

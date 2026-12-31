@@ -274,7 +274,19 @@ ipcMain.handle('trade', async (e, action, data) => {
       const sized = openingSize(market, data, spec, price)
       const quantity = sized.input.qty
       const estimate = (tp, sl) =>
-        estimates(price, quantity, spec, data.side, tp, sl, data.orderType)
+        [
+          sized.notional &&
+            '预估 ' +
+              quantity +
+              ' ' +
+              item.base +
+              ' · 名义价值 ' +
+              sized.notional +
+              ' USDT',
+          estimates(price, quantity, spec, data.side, tp, sl, data.orderType),
+        ]
+          .filter(Boolean)
+          .join(' · ')
       if (!data.protection)
         return { value: { quantity, targets: [], estimate: estimate() } }
       const plan = protectionPlan(market, sized.input, spec, price, () =>

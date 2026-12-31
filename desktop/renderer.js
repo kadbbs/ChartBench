@@ -563,7 +563,7 @@ function closePosition(row, percent, kind, price, reverse = false) {
         orderType = 'market'
         $('position').value = 'one'
         updateTicket()
-        $('sizeMode').value = 'base'
+        openUnit = 'base'
         updateTicket()
         $('qty').value = row.total
         message('已确认空仓，反向市价开仓仅填入下单区，请核对后自行提交。')
@@ -860,7 +860,6 @@ function setState() {
     'mode',
     'price',
     'qty',
-    'sizeMode',
     'leverage',
     'position',
     'closePos',
@@ -868,7 +867,7 @@ function setState() {
     'sell',
   ])
     $(id).disabled = busy
-  for (const button of typeButtons) button.disabled = busy
+  for (const button of [...typeButtons, ...unitButtons]) button.disabled = busy
   $('setLev').disabled = busy || !mode || tradeLocked
   $('refresh').disabled = $('lookup').disabled = busy || !mode
   updateSubmit()
@@ -877,7 +876,9 @@ function setState() {
   $('state').className = live ? 'up' : 'down'
 }
 const sizeKey = () => ['ticket.v1', mode || 'demo', asset.id].join('.')
-const sizeMode = () => ($('sizeMode').hidden ? 'base' : $('sizeMode').value)
+const unitButtons = [...$('sizeMode').children]
+let openUnit = 'base'
+const sizeMode = () => ($('sizeMode').hidden ? 'base' : openUnit)
 const sizeInput = () => ({
   sizeMode: sizeMode(),
   leverage: $('leverage').value,
@@ -893,31 +894,59 @@ function updateSizing(perp, amount) {
     sizeScope = scope
     activeLeverage = null
     $('leverage').value = ''
-    $('sizeMode').value = localStorage.getItem(scope + '.unit') || 'base'
-    if (!$('sizeMode').value) $('sizeMode').value = 'base'
+    const saved = localStorage.getItem(scope + '.unit')
+    openUnit = unitButtons.some((button) => button.value === saved)
+      ? saved
+      : 'base'
   }
   $('sizeMode').hidden = !perp || closing
-  $('qtyName').hidden = !$('sizeMode').hidden
+  for (const button of unitButtons)
+    button.setAttribute('aria-pressed', String(button.value === openUnit))
   const kind = sizeMode()
   const key = scope + '.' + (closing ? 'close' : amount ? 'spotAmount' : kind)
   if (quantityKey !== key) {
     quantityKey = key
     $('qty').value = localStorage.getItem(key) || ''
   }
-  $('qtyName').textContent = amount ? '金额' : '数量'
+  $('qtyName').textContent =
+    kind === 'margin'
+      ? '开仓成本'
+      : kind === 'quote'
+        ? '名义金额'
+        : amount
+          ? '金额'
+          : '数量'
   $('qtyUnit').textContent = amount || kind !== 'base' ? 'USDT' : asset.base
   $('qty').placeholder =
     kind === 'margin'
-      ? '输入保证金'
+      ? '保证金，不含手续费'
       : kind === 'quote'
         ? '输入名义金额'
         : '输入委托数量'
-  $('leverageRow').hidden = kind !== 'margin'
+  $('leverageRow').hidden = !perp || closing
   $('leverage').required = kind === 'margin'
+  renderLeverage()
+  if (changed && perp && mode) loadSizing()
+}
+function leveragePending(kind = sizeMode(), leverage = $('leverage').value) {
+  return kind === 'margin' && (!activeLeverage || activeLeverage !== leverage)
+}
+function renderLeverage() {
   $('currentLev').textContent = activeLeverage
     ? '全仓 ' + activeLeverage + '×'
-    : '全仓杠杆'
-  if (changed && perp && mode) loadSizing()
+    : mode
+      ? '全仓杠杆未核实'
+      : '全仓杠杆'
+  const changed =
+    !!$('leverage').value && $('leverage').value !== activeLeverage
+  $('setLev').classList.toggle('pending', changed)
+  $('setLev').textContent =
+    changed && mode
+      ? '应用杠杆'
+      : !activeLeverage && mode
+        ? '读取杠杆'
+        : '设置杠杆'
+  updateSubmit()
 }
 async function loadSizing() {
   const n = ++requestNumber,
@@ -925,32 +954,40 @@ async function loadSizing() {
   const result = await invoke('sizeInfo').catch(() => null)
   if (n !== requestNumber || scope !== sizeKey() || !mode) return
   activeLeverage = result?.leverage
-  $('currentLev').textContent = activeLeverage
-    ? '全仓 ' + activeLeverage + '×'
-    : '全仓未核实'
   if (!$('leverage').value) $('leverage').value = activeLeverage || ''
+  renderLeverage()
+  if (markDialog.open && marked?.sizeMode === 'margin') markIntent(marked.side)
   panel.update()
 }
-$('sizeMode').onchange = () => {
-  localStorage.setItem(sizeKey() + '.unit', $('sizeMode').value)
-  updateTicket()
-}
+for (const button of unitButtons)
+  button.onclick = () => {
+    openUnit = button.value
+    localStorage.setItem(sizeKey() + '.unit', openUnit)
+    updateTicket()
+  }
 $('qty').addEventListener('input', () => {
   const value = $('qty').value.trim()
   if (!value) localStorage.removeItem(quantityKey)
   else if (/^(0|[1-9]\d{0,17})(\.\d{1,18})?$/.test(value) && Number(value) > 0)
     localStorage.setItem(quantityKey, value)
 })
-$('leverage').oninput = () => panel.update()
+$('leverage').oninput = () => {
+  renderLeverage()
+  panel.update()
+}
+$('leverage').onkeydown = (e) => {
+  if (e.key === 'Enter') e.preventDefault()
+}
 $('setLev').onclick = () =>
   act(async () => {
     const leverage = $('leverage').value
+    if (!activeLeverage && !leverage) return loadSizing()
     requestNumber++
     const result = await invoke('leverage', { leverage })
     if (result.skipped) return
     activeLeverage = result.leverage
     $('leverage').value = activeLeverage
-    $('currentLev').textContent = '全仓 ' + activeLeverage + '×'
+    renderLeverage()
     message(
       asset.symbol + ' 全仓杠杆已核实为 ' + activeLeverage + '×，未提交订单。',
     )
@@ -962,6 +999,7 @@ function updateSubmit() {
     busy ||
     !mode ||
     !live ||
+    leveragePending() ||
     (closing && !side) ||
     (orderType === 'join' && !best)
 }
@@ -1078,6 +1116,7 @@ function markState() {
     !live ||
     busy ||
     !marked?.side ||
+    leveragePending(marked.sizeMode, marked.leverage) ||
     !$('markQty').value.trim()
 }
 let estimateRevision = 0
@@ -1105,7 +1144,7 @@ function markIntent(id) {
   const reduce = id === 'closePos'
   const direction = reduce ? closeTarget().side : id
   const perp = $('venue').value === 'PERP'
-  const kind = perp && !reduce ? $('sizeMode').value : 'base'
+  const kind = perp && !reduce ? openUnit : 'base'
   const key = sizeKey() + '.' + (reduce ? 'close' : kind)
   if (marked.key !== key) {
     $('markQty').value =
@@ -1128,7 +1167,7 @@ function markIntent(id) {
     b.setAttribute('aria-pressed', String(b.value === id))
   $('markUnit').textContent =
     kind === 'margin'
-      ? '保证金 USDT × ' + (leverage || '—')
+      ? '成本 USDT × ' + (leverage || '—')
       : kind === 'quote'
         ? '名义金额 USDT'
         : '数量 ' + asset.base
@@ -1141,6 +1180,7 @@ function markIntent(id) {
           : '单向持仓'
         : '双向持仓'
       : '',
+    leveragePending(kind, leverage) ? '请先在开仓面板核实并设置杠杆' : '',
     protection ? panel.summary(protection) : '',
   ]
     .filter(Boolean)
@@ -1207,6 +1247,7 @@ markDialog.onclose = () => {
 $('markSend').onclick = () => {
   if (
     !marked?.side ||
+    leveragePending(marked.sizeMode, marked.leverage) ||
     (marked.reduce && marked.side !== closeTarget().side) ||
     !markDialog.open ||
     tradeLocked ||
@@ -1462,6 +1503,7 @@ $('keys').onclick = () => {
       $('audit').hidden = true
       manual = null
       mode = null
+      sizeScope = null
       holdings = []
       journal.clear()
       strip.update([], asset)
@@ -1568,6 +1610,7 @@ $('ticket').onsubmit = (e) => {
     !mode ||
     !live ||
     !side ||
+    leveragePending() ||
     (closing && side !== closeTarget().side)
   )
     return

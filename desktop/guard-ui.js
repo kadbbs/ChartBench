@@ -202,7 +202,7 @@ export function guardPanel(chart, invoke, context, redraw) {
           : ''
     if (!price && ['limit', 'post', 'join'].includes(orderType)) return
     try {
-      const { tp, sl, targets, quantity, estimate } = await invoke('preview', {
+      const { tp, sl, targets, estimate } = await invoke('preview', {
         orderType,
         sizeMode,
         leverage,
@@ -230,11 +230,7 @@ export function guardPanel(chart, invoke, context, redraw) {
       push('sl', sl, -1)
       push('tp', tp, -1)
       targets.forEach((price, i) => push('tp', price, i))
-      $('estimate').textContent = [
-        sizeMode !== 'base' ? '预估 ' + quantity + ' ' + asset.base : '',
-        p ? '可拖动预设线' : '',
-        estimate,
-      ]
+      $('estimate').textContent = [p ? '可拖动预设线' : '', estimate]
         .filter(Boolean)
         .join(' · ')
       redraw()

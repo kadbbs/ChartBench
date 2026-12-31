@@ -351,6 +351,7 @@ export function openingSize(market, input, spec, price) {
   if (units * px < decimal(spec.minOrderAmount || '0') * scale)
     throw Error('换算后不足最小委托额 ' + spec.minOrderAmount + ' USDT')
   const qty = quantityString(units)
+  const value = notional(price, qty)
   const detail =
     '\n' +
     (kind === 'margin'
@@ -361,10 +362,10 @@ export function openingSize(market, input, spec, price) {
     ' USDT\n参考价 ' +
     price +
     ' · 换算后约 ' +
-    notional(price, qty) +
+    value +
     ' USDT' +
     '\n按数量步长向下取整，币数固定。实际成交额和保证金受价格及费用影响。'
-  return { input: { ...input, qty }, detail }
+  return { input: { ...input, qty }, detail, notional: value }
 }
 
 async function changeLeverage(account, market, input, confirm, env) {
