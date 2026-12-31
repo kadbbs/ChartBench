@@ -44,7 +44,7 @@ export async function listenLocal(access, mcp) {
           /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization)?.[1],
         )
         if (req.method === 'GET' && req.url === '/v1/tools')
-          return send(res, 200, { ok: true, data: access.list(c) })
+          return send(res, 200, { ok: true, data: await access.discover(c) })
         if (req.method !== 'POST')
           return send(res, 405, { ok: false, error: 'POST_REQUIRED' })
         if (req.headers['content-type']?.split(';')[0] !== 'application/json')

@@ -471,6 +471,7 @@ app.whenReady().then(() => {
   window = makeWindow(0)
   const sender = window.webContents
   ai = connections({
+    mcp: (...args) => require('./mcp.cjs').serveMcp(...args),
     hub,
     account: () => trading.account,
     file: path.join(app.getPath('userData'), 'access.jsonl'),

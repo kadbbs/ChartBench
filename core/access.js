@@ -136,6 +136,10 @@ export class Access extends EventEmitter {
     c.lastSeen = now
     return c
   }
+  async discover(c) {
+    await this.record(c, 'tools.list', 'ok')
+    return this.list(c)
+  }
   list(c) {
     if (!this.valid(c)) throw new Failure('REVOKED')
     return [...this.tools.values()]

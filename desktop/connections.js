@@ -53,7 +53,23 @@ export function connections({ hub, account, file, clipboard, mcp, notify }) {
         )
         if (!entry || !access.valid(entry[1])) throw Error('REVOKED')
         if (action === 'revoke') access.revoke(data.id)
-        else if (action === 'copy') clipboard.writeText(entry[0])
+        else if (action === 'config')
+          await clipboard.writeText(
+            JSON.stringify(
+              {
+                mcpServers: {
+                  pulse: {
+                    type: 'http',
+                    url: service.url + '/mcp',
+                    headers: { Authorization: 'Bearer ' + entry[0] },
+                  },
+                },
+              },
+              null,
+              2,
+            ),
+          )
+        else if (action === 'copy') await clipboard.writeText(entry[0])
         else throw Error('INVALID_ACTION')
       } else throw Error('DISABLED')
       return state()

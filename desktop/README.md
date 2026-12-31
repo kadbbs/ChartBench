@@ -1,5 +1,7 @@
 # Pulse 桌面交易端
 
+主窗口的「AI 接入」提供只读 MCP 和 HTTP 接口，默认关闭。详见[连接方式、权限及工具清单](../docs/ai.md)。
+
 Windows、macOS 和 Linux 共用一套 Electron 客户端。行情引擎和 Bitget 签名请求在本机主进程运行，不需要部署网页服务器。桌面客户端仅展示 Bitget 的 12 个 USDT 品种，支持统一账户 UTA v3 的现货与 USDT 永续。网页保留原有多源行情，不提供交易接口。
 
 ![桌面终端](../docs/pulse-ticket.png)

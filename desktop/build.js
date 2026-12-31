@@ -14,8 +14,16 @@ await Promise.all([
     platform: 'node',
     format: 'cjs',
     bundle: true,
-    external: ['electron'],
+    external: ['electron', './mcp.cjs'],
     outfile: dir + '/main.cjs',
+  }),
+  build({
+    entryPoints: ['interfaces/mcp.js'],
+    platform: 'node',
+    format: 'cjs',
+    bundle: true,
+    minify: true,
+    outfile: dir + '/mcp.cjs',
   }),
   build({
     entryPoints: ['desktop/renderer.js'],

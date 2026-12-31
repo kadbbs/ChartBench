@@ -26,6 +26,38 @@ try {
     console.error(e)
   })
   page.setDefaultTimeout(18000)
+  await page.click('#aiOpen')
+  await page.click('#aiToggle')
+  await page.waitForSelector('#aiGrant')
+  assert.ok(await page.isDisabled('#aiScopes [value=account]'))
+  await page.click('#aiGrant')
+  await page.getByText('复制 MCP 配置', { exact: true }).click()
+  await page.waitForSelector('#aiMessage:not(:empty)')
+  const config = await app.evaluate(
+    async ({ clipboard }) =>
+      JSON.parse(await clipboard.readText()).mcpServers.pulse,
+  )
+  const mcpTools = () =>
+    fetch(config.url, {
+      method: 'POST',
+      headers: {
+        ...config.headers,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    })
+  assert.equal((await (await mcpTools()).json()).result.tools.length, 8)
+  await page
+    .locator('#aiClients')
+    .getByText(/最近访问/)
+    .waitFor()
+  await page.locator('#aiDialog').screenshot({ path: '/tmp/pulse-ai.png' })
+  await page.getByText('撤销', { exact: true }).click()
+  await page.waitForSelector('#aiClients:empty', { state: 'attached' })
+  assert.equal((await mcpTools()).status, 401)
+  await page.click('#aiToggle')
+  await page.click('#aiClose')
   await page.waitForSelector('#legend b')
   await page.waitForSelector('#state.up')
   await page.waitForFunction(

@@ -2,7 +2,19 @@ export function aiPanel(api) {
   const $ = (id) => document.getElementById(id)
   const dialog = $('aiDialog')
   const labels = { market: '行情', account: '账户', review: '复盘' }
-  const time = (t) => new Date(t).toLocaleTimeString()
+  const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
+  const actions = {
+    grant: '创建授权',
+    revoke: '撤销授权',
+    'tools.list': '读取工具清单',
+  }
+  const status = {
+    issued: '已授权',
+    revoked: '已撤销',
+    ok: '成功',
+    FORBIDDEN: '权限不足',
+    INVALID_ARGUMENTS: '参数无效',
+  }
   let running = false
   const scopes = [...$('aiScopes').querySelectorAll('input')]
   function render({ url, mode, clients, history, auditError }) {
@@ -11,7 +23,7 @@ export function aiPanel(api) {
     $('aiOpen').textContent = running ? 'AI · ' + clients.length : 'AI 接入'
     $('aiToggle').textContent = running ? '停用并撤销全部' : '开启本机服务'
     $('aiAccess').hidden = !running
-    $('aiUrl').textContent = url ?? '服务已关闭'
+    $('aiUrl').textContent = url ? url + '/mcp' : '服务已关闭'
     $('aiMode').textContent =
       mode === 'live' ? '实盘' : mode ? '模拟盘' : '未连接'
     for (const input of scopes.slice(1)) {
@@ -33,6 +45,7 @@ export function aiPanel(api) {
           (c.lastSeen ? '最近访问 ' + time(c.lastSeen) : '尚未连接')
         row.append(text)
         for (const [action, label] of [
+          ['config', '复制 MCP 配置'],
           ['copy', '复制令牌'],
           ['revoke', '撤销'],
         ]) {
@@ -50,8 +63,8 @@ export function aiPanel(api) {
         line.textContent = [
           time(row.time),
           row.label,
-          row.action,
-          row.status,
+          actions[row.action] ?? row.action,
+          status[row.status] ?? row.status,
         ].join(' · ')
         return line
       }),
@@ -65,7 +78,9 @@ export function aiPanel(api) {
     if (action !== 'state')
       $('aiMessage').textContent =
         value.error ||
-        (action === 'copy' ? '令牌已复制，请仅粘贴至可信客户端配置。' : '')
+        (['copy', 'config'].includes(action)
+          ? '已复制，内容含访问令牌，请仅粘贴至可信客户端配置。'
+          : '')
     if (!value.error) render(value)
   }
   $('aiOpen').onclick = () => {

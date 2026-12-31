@@ -15,6 +15,7 @@
     "desktop:test": "node desktop/build.js && node test/desktop.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "cryptocurrency-icons": "^0.18.1",
     "lightweight-charts": "^5.4.0",
     "lucide": "^1.96.0",
