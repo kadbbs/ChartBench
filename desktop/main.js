@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
 import { sources } from '../market/config.js'
 import { marketHub } from '../core/market.js'
+import { chartBridge } from './chart-bridge.js'
 import { connections } from './connections.js'
 import { Protection, atr14, protectionPlan } from '../core/protection.js'
 import { Chase } from '../core/chase.js'
@@ -165,10 +166,14 @@ ipcMain.handle('market', (e, routes, revision) => {
 })
 ipcMain.handle('monitor', (e) => {
   verify(e)
+  createMonitor()
+})
+function createMonitor() {
   let slot = 1
   while ([...monitors.values()].includes(slot)) slot++
   openViewer(slot)
-})
+  return slot
+}
 function openViewer(slot) {
   const viewer = makeWindow(slot)
   const sender = viewer.webContents
@@ -471,6 +476,17 @@ app.whenReady().then(() => {
   window = makeWindow(0)
   const sender = window.webContents
   ai = connections({
+    charts: chartBridge({
+      ipcMain,
+      verifyMarket,
+      windows: () =>
+        new Map([
+          [0, sender],
+          ...[...monitors].map(([contents, slot]) => [slot, contents]),
+        ]),
+      create: createMonitor,
+      busy: () => trading.busy || !!task,
+    }),
     mcp: (...args) => require('./mcp.cjs').serveMcp(...args),
     hub,
     account: () => trading.account,

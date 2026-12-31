@@ -1,5 +1,6 @@
 import { seconds as durations } from '../market/frames.js'
 import { lineControls } from './line-controls.js'
+import { aiLayer } from './ai-layer.js'
 import { graph } from '../web/chart.js'
 
 const $ = (id) => document.getElementById(id)
@@ -319,7 +320,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       if (i) node.removeAttribute('id')
     }
     plot.dataset.index = i
-    const pane = { plot, tools, elements }
+    const pane = { plot, tools, elements, layer: aiLayer(plot) }
     panes.push(pane)
     if (!observer)
       pane.controls = lineControls(pane, (...args) => {
@@ -417,6 +418,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       p.chart.change(item.symbol, label(f), item.precision, durations[f])
       if (p.id === historyId) p.chart.setFills(history)
       loadShapes(p, i)
+      p.layer.select(p.id, p.frame, p.chart)
     }
     pending.clear()
     display()
@@ -479,7 +481,103 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     }
     pending.clear()
   }
+  function describe() {
+    return {
+      window: Number(slot),
+      layout,
+      selected: selected + 1,
+      expanded,
+      panes: views().map((p, i) => ({
+        pane: i + 1,
+        id: p.id,
+        frame: p.frame,
+        ready: p.chart.ready,
+        hidden: p.plot.hidden,
+        indicators: Object.fromEntries(
+          Object.entries(p.chart.visible.config).filter(
+            ([k]) => p.chart.visible[k],
+          ),
+        ),
+        layer: p.layer.state(),
+      })),
+    }
+  }
+  function command(action, args) {
+    if (action === 'state') return { data: describe() }
+    const i = args.pane === undefined ? selected : args.pane - 1
+    const p = views()[i]
+    if (!p) return { error: 'PANE_NOT_FOUND' }
+    if (action === 'screenshot') {
+      if (
+        document.hidden ||
+        p.plot.hidden ||
+        !p.chart.ready ||
+        !p.plot.clientWidth
+      )
+        return { error: 'CHART_NOT_READY' }
+      return {
+        data: {
+          window: Number(slot),
+          pane: i + 1,
+          id: p.id,
+          frame: p.frame,
+          png: p.layer.screenshot(),
+        },
+      }
+    }
+    if (
+      locked() ||
+      active().chart.drawing ||
+      document.activeElement?.matches('input,textarea,[contenteditable=true]')
+    )
+      return { error: 'CHART_BUSY' }
+    if (action === 'set_layout') {
+      layout = args.layout
+      expanded = false
+      if (selected >= counts[layout]) selected = 0
+      args.panes?.forEach((item, index) => {
+        ids[index] = item.id
+        frames[index] = item.frame
+      })
+      sync()
+    } else if (action === 'open' || action === 'set_timeframe') {
+      if (args.id) ids[i] = args.id
+      if (args.frame) frames[i] = args.frame
+      sync()
+    } else if (action === 'set_indicator') {
+      const { key, enabled, params, colors, width } = args
+      const config = { ...p.chart.visible.config }
+      const prev = config[key]
+      config[key] = {
+        params: params ?? prev.params,
+        colors: colors ?? prev.colors,
+        width: width ?? prev.width,
+      }
+      const before = p.chart.profile()
+      p.chart.setVisibility({ [key]: enabled, config })
+      save(p.chart.visibilityKey || 'chart.visibility.v1', p.chart.visible)
+      if (before !== p.chart.profile()) p.chart.onStudies()
+      else remember()
+    } else if (
+      [
+        'draw_line',
+        'draw_zone',
+        'add_marker',
+        'set_layer',
+        'clear_drawings',
+      ].includes(action)
+    ) {
+      if (
+        action !== 'set_layer' &&
+        (p.id !== args.id || p.frame !== args.frame)
+      )
+        return { error: 'CHART_CHANGED' }
+      return p.layer.command(action, args)
+    } else return { error: 'UNKNOWN_CHART_ACTION' }
+    return { data: describe() }
+  }
   return {
+    command,
     active,
     sync,
     initialId: saved?.id || (observer ? read('desk.v1.primary')?.id : null),

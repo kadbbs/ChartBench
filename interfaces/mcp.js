@@ -18,16 +18,19 @@ export async function serveMcp(access, client, req, res, body) {
     )
   }
   const server = new Server(
-    { name: 'pulse', version: '0.9.1' },
+    { name: 'pulse', version: '0.9.2' },
     { capabilities: { tools: {} } },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: (await access.discover(client)).map(
-      ({ name, description, inputSchema }) => ({
+      ({ name, description, inputSchema, readOnly }) => ({
         name,
         description,
         inputSchema,
-        annotations: { readOnlyHint: true, destructiveHint: false },
+        annotations: {
+          readOnlyHint: readOnly,
+          destructiveHint: name === 'chart.clear_drawings',
+        },
       }),
     ),
   }))
@@ -37,6 +40,17 @@ export async function serveMcp(access, client, req, res, body) {
       params.name,
       params.arguments ?? {},
     )
+    if (params.name === 'chart.screenshot' && result.ok) {
+      const { png, ...info } = result.data
+      const summary = { ...result, data: info }
+      return {
+        content: [
+          { type: 'text', text: JSON.stringify(summary) },
+          { type: 'image', mimeType: 'image/png', data: png },
+        ],
+        structuredContent: summary,
+      }
+    }
     return {
       isError: !result.ok,
       content: [{ type: 'text', text: JSON.stringify(result) }],

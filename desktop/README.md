@@ -1,6 +1,6 @@
 # Pulse 桌面交易端
 
-主窗口的「AI 接入」提供只读 MCP 和 HTTP 接口，默认关闭。详见[连接方式、权限及工具清单](../docs/ai.md)。
+主窗口的「AI 接入」提供 MCP 和 HTTP 接口，图表操作和截图分别授权，默认关闭。详见[连接方式、权限及工具清单](../docs/ai.md)。
 
 Windows、macOS 和 Linux 共用一套 Electron 客户端。行情引擎和 Bitget 签名请求在本机主进程运行，不需要部署网页服务器。桌面客户端仅展示 Bitget 的 12 个 USDT 品种，支持统一账户 UTA v3 的现货与 USDT 永续。网页保留原有多源行情，不提供交易接口。
 
@@ -211,7 +211,7 @@ npm run desktop:pack -- linux x64
 - macOS 在 Python 虚拟环境安装 `dmgbuild==1.6.7`，运行 `bash desktop/packaging/mac.sh arm64` 或 `bash desktop/packaging/mac.sh x64`。
 - 修改图标或安装背景的 SVG 后，可用 `npx playwright install chromium` 和 `node desktop/packaging/assets.js` 重新生成资源。普通打包直接使用仓库内的资源。
 
-`npm test` 使用本地模拟接口验证签名、数量规则、仓位方向、确认流程、超时处理和撤单。`npm run desktop:test` 需要图形环境和 Bitget 公开行情网络。测试在独立 Electron 进程中替换私有请求和确认框，不使用真实凭据。
+`npm test` 使用本地模拟接口验证签名、数量规则、仓位方向、确认流程、超时处理和撤单。`npm run desktop:test` 需要图形环境和 Bitget 公开行情网络。图表专项测试使用 `npm run desktop:test:charts`。测试在独立 Electron 进程中替换私有请求和确认框，不使用真实凭据。
 
 ## GitHub Actions 自动构建
 

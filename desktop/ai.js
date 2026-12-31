@@ -1,7 +1,13 @@
 export function aiPanel(api) {
   const $ = (id) => document.getElementById(id)
   const dialog = $('aiDialog')
-  const labels = { market: '行情', account: '账户', review: '复盘' }
+  const labels = {
+    market: '行情',
+    account: '账户',
+    review: '复盘',
+    chart: '图表',
+    capture: '截图',
+  }
   const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
   const actions = {
     grant: '创建授权',
@@ -13,10 +19,15 @@ export function aiPanel(api) {
     revoked: '已撤销',
     ok: '成功',
     FORBIDDEN: '权限不足',
+    CHART_BUSY: '图表操作中，请稍后重试',
+    CHART_CHANGED: '品种或周期已变化',
+    CHART_NOT_READY: '等待图表就绪',
     INVALID_ARGUMENTS: '参数无效',
   }
   let running = false
-  const scopes = [...$('aiScopes').querySelectorAll('input')]
+  const scopes = [
+    ...document.querySelectorAll('#aiScopes input,#aiChartScopes input'),
+  ]
   function render({ url, mode, clients, history, auditError }) {
     running = !!url
     $('aiOpen').classList.toggle('active', running)
@@ -26,7 +37,9 @@ export function aiPanel(api) {
     $('aiUrl').textContent = url ? url + '/mcp' : '服务已关闭'
     $('aiMode').textContent =
       mode === 'live' ? '实盘' : mode ? '模拟盘' : '未连接'
-    for (const input of scopes.slice(1)) {
+    for (const input of scopes.filter((input) =>
+      ['account', 'review'].includes(input.value),
+    )) {
       input.disabled = !mode
       if (!mode) input.checked = false
     }

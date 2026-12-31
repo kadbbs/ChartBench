@@ -1729,6 +1729,7 @@ async function start() {
   choose()
   if (!observer && localStorage.getItem('trade.locked') === 'true')
     await lockTrading(true)
+  api.onChart((action, args) => chart.command(action, args))
   document.body.inert = false
 }
 start()

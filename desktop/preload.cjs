@@ -1,5 +1,17 @@
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('pulse', {
+  onChart: (handler) =>
+    ipcRenderer.on('chart-command', (_, key, action, args, deadline) => {
+      try {
+        const data =
+          Date.now() < deadline
+            ? handler(action, args)
+            : { error: 'CHART_TIMEOUT' }
+        ipcRenderer.send('chart-result', key, data)
+      } catch {
+        ipcRenderer.send('chart-result', key, { error: 'CHART_NOT_READY' })
+      }
+    }),
   monitor: () => ipcRenderer.invoke('monitor'),
   instruments: () => ipcRenderer.invoke('instruments'),
   select: (routes, revision) => ipcRenderer.invoke('market', routes, revision),

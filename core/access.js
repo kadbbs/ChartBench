@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 import { appendFile, stat, rename } from 'node:fs/promises'
 import { z } from 'zod'
 
+const scopesAllowed = ['market', 'account', 'review', 'chart', 'capture']
 export class Failure extends Error {
   constructor(code) {
     super(code)
@@ -36,11 +37,8 @@ export class Access extends EventEmitter {
     this.account = account
     this.audit = audit
   }
-  register(name, scope, description, shape, run) {
-    if (
-      this.tools.has(name) ||
-      !['market', 'account', 'review'].includes(scope)
-    )
+  register(name, scope, description, shape, run, readOnly = true) {
+    if (this.tools.has(name) || !scopesAllowed.includes(scope))
       throw Error('Invalid capability')
     const schema = z.strictObject(shape)
     const inputSchema = z.toJSONSchema(schema, {
@@ -50,7 +48,7 @@ export class Access extends EventEmitter {
     this.tools.set(name, {
       schema,
       run,
-      meta: { name, scope, description, inputSchema },
+      meta: { name, scope, description, inputSchema, readOnly },
     })
   }
   async record(client, action, status) {
@@ -80,13 +78,13 @@ export class Access extends EventEmitter {
       label.length > 32 ||
       !Array.isArray(scopes) ||
       !scopes.length ||
-      scopes.some((s) => !['market', 'account', 'review'].includes(s)) ||
+      scopes.some((s) => !scopesAllowed.includes(s)) ||
       ![15, 60, 240].includes(minutes)
     )
       throw new Failure('INVALID_GRANT')
-    const account = scopes.some((s) => s !== 'market') ? this.account() : null
-    if (!account && scopes.some((s) => s !== 'market'))
-      throw new Failure('NO_ACCOUNT')
+    const privateAccess = scopes.some((s) => s === 'account' || s === 'review')
+    const account = privateAccess ? this.account() : null
+    if (!account && privateAccess) throw new Failure('NO_ACCOUNT')
     const token = randomBytes(32).toString('hex')
     const client = {
       id: randomUUID(),
@@ -107,12 +105,18 @@ export class Access extends EventEmitter {
     return client.id
   }
   revoke(id) {
+    const writes = []
     for (const [token, c] of this.clients) {
       if (id && c.id !== id) continue
       this.clients.delete(token)
       clearTimeout(c.timer)
-      this.record(c, 'revoke', 'revoked').catch(() => this.emit('auditFailure'))
+      writes.push(
+        this.record(c, 'revoke', 'revoked').catch(() =>
+          this.emit('auditFailure'),
+        ),
+      )
     }
+    return Promise.all(writes)
   }
   accountChanged() {
     for (const c of this.clients.values())

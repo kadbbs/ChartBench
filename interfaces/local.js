@@ -74,9 +74,10 @@ export async function listenLocal(access, mcp) {
   return {
     url: 'http://127.0.0.1:' + server.address().port,
     close() {
-      access.revoke()
+      const writes = access.revoke()
       server.close()
       server.closeAllConnections()
+      return writes
     },
   }
 }

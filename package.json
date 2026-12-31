@@ -12,6 +12,7 @@
     "desktop": "node desktop/build.js run",
     "desktop:build": "node desktop/build.js",
     "desktop:pack": "node desktop/build.js package",
+    "desktop:test:charts": "node desktop/build.js && node test/chart-desktop.js",
     "desktop:test": "node desktop/build.js && node test/desktop.js"
   },
   "dependencies": {

@@ -29,7 +29,7 @@
       <div class="stat">24h 最高<b id="high">—</b></div>
       <div class="stat">24h 最低<b id="low">—</b></div>
       <div class="grow"></div>
-      <button id="aiOpen" title="管理本机只读接口">AI 接入</button>
+      <button id="aiOpen" title="管理本机接口和图表操作">AI 接入</button>
       <button id="reviewOpen">交易复盘</button>
       <button id="lock" title="锁定手动交易，已有委托和保护任务继续运行">
         交易锁</button
@@ -199,7 +199,7 @@
       TradingView Lightweight Charts™ © 2026 TradingView, Inc.
     </footer>
     <dialog id="aiDialog" aria-labelledby="aiTitle">
-      <div class="aiRow"><b id="aiTitle">AI 接入 · 只读</b><div class="grow"></div><button id="aiClose">关闭面板</button></div>
+      <div class="aiRow"><b id="aiTitle">AI 接入 · 权限管理</b><div class="grow"></div><button id="aiClose">关闭面板</button></div>
       <p>MCP · Streamable HTTP，仅允许本机访问。令牌在退出 Pulse 后失效，请勿发给模型或粘贴到聊天中。</p>
       <div class="aiRow"><code id="aiUrl"></code><div class="grow"></div><button id="aiToggle"></button></div>
       <section id="aiAccess" hidden>
@@ -218,6 +218,11 @@
           <label><input type="checkbox" value="review" />成交与复盘</label>
           <span id="aiMode"></span>
         </div>
+        <div class="aiRow" id="aiChartScopes">
+          <label><input type="checkbox" value="chart" />图表操作</label>
+          <label><input type="checkbox" value="capture" />图格截图</label>
+        </div>
+        <p>图表操作会改变布局、指标和当前下单品种。截图可能包含仓位线、订单和历史成交。两项均不允许下单。</p>
         <p>账户和复盘权限需连接 Bitget，断开或切换账户后相关授权自动撤销。复盘包含资金流水。</p>
         <div id="aiClients"></div>
       </section>

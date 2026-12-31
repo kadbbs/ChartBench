@@ -408,16 +408,17 @@ export function graph({
       requestAnimationFrame(position)
     }
     if (!hover || hover.time === head.time) text(head)
-    if (shapes.length) paint()
+    el('loading').hidden = true
+    if (shapes.length || overlay) paint()
     else geometry?.()
     if (rows.size > 1200) {
       const keep = Array.from(rows.values()).slice(-600)
       apply(keep, true)
     }
-    el('loading').hidden = true
   }
   const svg = el('draw'),
     tools = el('tools')
+  let overlay
   let shapes = [],
     start,
     tool = 0,
@@ -445,6 +446,7 @@ export function graph({
   }
   function paint() {
     geometry?.()
+    overlay?.()
     if (hidden || (!shapes.length && !preview)) {
       svg.replaceChildren()
       return
@@ -581,11 +583,11 @@ export function graph({
   })
   ts.subscribeVisibleLogicalRangeChange(paint)
   el('plot').addEventListener('pointermove', () => {
-    if (shapes.length) requestAnimationFrame(paint)
+    if (shapes.length || overlay) requestAnimationFrame(paint)
     else geometry?.()
   })
   el('plot').addEventListener('wheel', () => {
-    if (shapes.length) requestAnimationFrame(paint)
+    if (shapes.length || overlay) requestAnimationFrame(paint)
     else geometry?.()
   })
   select(0)
@@ -619,6 +621,17 @@ export function graph({
   }
   setVisibility(visible)
   return {
+    setOverlay(fn) {
+      overlay = fn
+    },
+    get ready() {
+      return !!head && el('loading').hidden
+    },
+    get drawing() {
+      return !!tool
+    },
+    xForTime: (time) => xCoord({ x: time }),
+    capture: () => chart.takeScreenshot(),
     setFills(list) {
       fills = list
       paintFills()

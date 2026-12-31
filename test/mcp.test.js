@@ -32,11 +32,15 @@ test('MCP client can discover and execute only granted tools, isolated across cl
     }
   const id = 'BITGET:PERP:BTCUSDT'
   const hub = {
-    instruments: new Map([[id, { id }]]),
+    instruments: new Map([[id, { id, frames: ['1m', '5m'] }]]),
     markets: new Map([[id, { category: 'USDT-FUTURES', symbol: 'BTCUSDT' }]]),
   }
   const service = connections({
     hub,
+    charts: async (action, args) =>
+      action === 'screenshot'
+        ? { png: 'iVBORw0KGgo=', pane: 1 }
+        : { action, args },
     account: () => account,
     file: join(dir, 'audit'),
     clipboard: { writeText: (s) => (text = s) },
@@ -45,7 +49,7 @@ test('MCP client can discover and execute only granted tools, isolated across cl
   })
   const { manage } = service
   t.after(async () => {
-    service.close()
+    await service.close()
     await rm(dir, { recursive: true, force: true })
   })
   assert.equal((await manage('state')).url, undefined)
@@ -97,6 +101,52 @@ test('MCP client can discover and execute only granted tools, isolated across cl
   service.accountChanged()
   await assert.rejects(priv.listTools())
   assert.equal((await pub.listTools()).tools.length, 8)
+  const charts = await connect(['chart'])
+  const clientTools = await charts.listTools()
+  assert.equal(clientTools.tools.length, 12)
+  assert.equal(
+    clientTools.tools.find((t) => t.name === 'chart.set_layout').annotations
+      .readOnlyHint,
+    false,
+  )
+  const invoke = (c, action, args = {}) =>
+    c.callTool({ name: 'chart.' + action, arguments: args })
+  assert.equal((await invoke(pub, 'state')).isError, true)
+  assert.equal((await invoke(charts, 'screenshot')).isError, true)
+  assert.equal(
+    (
+      await invoke(charts, 'set_layout', {
+        layout: 'quad',
+        panes: [{ id, frame: '1m' }],
+      })
+    ).isError,
+    true,
+  )
+  assert.equal(
+    (await invoke(charts, 'draw_zone', { id, frame: '1m', low: 80, high: 75 }))
+      .isError,
+    true,
+  )
+  assert.equal(
+    (
+      await invoke(charts, 'draw_line', {
+        id,
+        frame: '1m',
+        price: 1,
+        color: 'unsafe',
+      })
+    ).isError,
+    true,
+  )
+  assert.equal((await invoke(charts, 'open', { id: '' })).isError, true)
+  const opened = await invoke(charts, 'open', { id, frame: '5m', pane: 2 })
+  assert.equal(opened.structuredContent.data.args.pane, 2)
+  const capture = await connect(['capture'])
+  assert.equal((await invoke(capture, 'open', { id })).isError, true)
+  const shot = await invoke(capture, 'screenshot')
+  assert.equal(shot.content[1].type, 'image')
+  assert.equal(shot.content[1].mimeType, 'image/png')
+  assert.equal(shot.structuredContent.data.png, undefined)
   await manage('stop')
   await assert.rejects(pub.listTools())
 })
