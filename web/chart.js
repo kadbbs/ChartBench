@@ -36,6 +36,7 @@ export function graph({
   onStudies,
 } = {}) {
   const el = (id) => (elements ? elements[id] : document.getElementById(id))
+  let interval
   const chart = createChart(el('chart'), {
     autoSize: true,
     layout: {
@@ -50,7 +51,15 @@ export function graph({
     },
     grid: { vertLines: { color: grid }, horzLines: { color: grid } },
     crosshair: { mode: CrosshairMode.Normal },
-    localization: { timeFormatter: clock },
+    localization: {
+      timeFormatter: (t) =>
+        interval === 0
+          ? new Date((t + 28800) * 1000)
+              .toISOString()
+              .slice(0, 19)
+              .replace('T', ' ')
+          : clock(t),
+    },
     rightPriceScale: {
       borderColor: '#272e3b',
       minimumWidth: 68,
@@ -271,7 +280,7 @@ export function graph({
   }
   let syncing = false
   function followCursor(time) {
-    const b = time && rows.get(time)
+    const b = time && rows.get(interval ? time : bucket(time * 1000))
     if (b === hover) return
     syncing = true
     try {
@@ -332,7 +341,21 @@ export function graph({
   let fills = [],
     markers,
     markerSeries
-  const bucket = (ms) => Math.floor(ms / 1000 / interval) * interval
+  const pointTimes = []
+  function pointIndex(time) {
+    let lo = 0,
+      hi = pointTimes.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (pointTimes[mid] <= time) lo = mid + 1
+      else hi = mid
+    }
+    return lo - 1
+  }
+  const bucket = (ms) =>
+    interval
+      ? Math.floor(ms / 1000 / interval) * interval
+      : pointTimes[pointIndex(ms / 1000)]
   function paintFills() {
     if (!fills.length && !markers) return
     const target = mode ? line : candle
@@ -371,7 +394,9 @@ export function graph({
     const pricePoint = (b) => (mode ? { time: b.time, value: b.close } : b)
     if (full) {
       rows.clear()
+      pointTimes.length = 0
       hover = null
+      head = null
       primary.setData(data.map(pricePoint))
       for (const [k, s] of Object.entries(series))
         if (enabled(k)) s.setData(data.map((b) => pointFor(k, b)))
@@ -396,15 +421,22 @@ export function graph({
             s.update(pointFor(k, b))
         }
       }
+      if (!interval && !rows.has(b.time)) pointTimes.push(b.time)
       rows.set(b.time, b)
       head = b
+    }
+    if (!head) {
+      el('loading').hidden = false
+      el('loading').textContent = '等待实时成交…'
+      for (const id of ['legend', 'vol', 'macd']) el(id).textContent = ''
+      return
     }
     if (full || head?.time !== prevTime) {
       timer.set(head?.time, interval)
       paintFills()
     }
+    if (initial) reset()
     if (full) {
-      if (initial) reset()
       requestAnimationFrame(position)
     }
     if (!hover || hover.time === head.time) text(head)
@@ -425,9 +457,8 @@ export function graph({
     hidden = false,
     preview
   // Desktop drawings use UTC seconds so the same anchors survive a frame or history change.
-  let interval
   function xCoord(anchor) {
-    if (!interval) return ts.logicalToCoordinate(anchor.x)
+    if (!interval) return ts.logicalToCoordinate(pointIndex(anchor.x))
     if (!head) return null
     const nearest = Math.floor(anchor.x / interval) * interval
     const base = ts.timeToIndex(nearest)
@@ -440,7 +471,11 @@ export function graph({
   function point(e) {
     const x = ts.coordinateToLogical(e.offsetX)
     return {
-      x: interval ? head.time + (x - rows.size + 1) * interval : x,
+      x: interval
+        ? head.time + (x - rows.size + 1) * interval
+        : pointTimes[
+            Math.max(0, Math.min(pointTimes.length - 1, Math.round(x)))
+          ],
       y: (mode ? line : candle).coordinateToPrice(e.offsetY),
     }
   }
@@ -686,6 +721,7 @@ export function graph({
       select(0)
       head = hover = null
       rows.clear()
+      pointTimes.length = 0
       for (const item of [candle, line, ...Object.values(series)]) {
         item.setData([])
         format(
@@ -696,7 +732,9 @@ export function graph({
       for (const id of ['legend', 'vol', 'macd']) el(id).textContent = ''
       for (const { label } of extra.values()) label.textContent = ''
       el('loading').hidden = false
-      el('loading').textContent = '正在获取行情…'
+      el('loading').textContent = seconds
+        ? '正在获取行情…'
+        : '点数 K 线 · 等待实时成交…'
     },
     switchKind() {
       mode = !mode

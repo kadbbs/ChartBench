@@ -1,3 +1,4 @@
+import { acceptsFrame } from '../market/frames.js'
 import { positionZones } from './zones.js'
 import { profile } from '../market/studies.js'
 import { readReview } from '../core/review.js'
@@ -129,9 +130,7 @@ ipcMain.handle('market', (e, routes, revision) => {
     !Array.isArray(routes) ||
     !routes.length ||
     routes.length > 4 ||
-    routes.some(
-      ({ id, frame }) => !instruments.get(id)?.frames.includes(frame),
-    ) ||
+    routes.some(({ id, frame }) => !acceptsFrame(instruments.get(id), frame)) ||
     !Number.isSafeInteger(revision)
   )
     throw Error('品种或周期无效')

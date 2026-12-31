@@ -1,4 +1,5 @@
-import { seconds } from '../market/frames.js'
+import { pointControl } from './point-frame.js'
+import { seconds, points, acceptsFrame } from '../market/frames.js'
 import { indicatorPanel } from './indicators.js'
 import btc from 'cryptocurrency-icons/svg/color/btc.svg'
 import eth from 'cryptocurrency-icons/svg/color/eth.svg'
@@ -378,6 +379,7 @@ async function run() {
     button.onclick = () => connect(symbol, f)
     $('frames').append(button)
   }
+  const updatePoint = pointControl($('frames'), (f) => connect(symbol, f))
   function status(online) {
     $('state').className = online ? 'up' : 'down'
     $('state').textContent = online
@@ -389,11 +391,11 @@ async function run() {
   function connect(s, f, force = false) {
     document.body.classList.remove('show')
     const a = assets[s]
-    if (!a.frames.includes(f)) f = a.frames[0]
+    if (!acceptsFrame(a, f)) f = a.frames[0]
     if (!force && socket && symbol === s && frame === f) return
     socket?.close()
     nodes[symbol].classList.remove('selected')
-    $(frame).classList.remove('active')
+    $(frame)?.classList.remove('active')
     symbol = s
     frame = f
     if (!tq) localStorage.setItem('lastPublicInstrument', s)
@@ -408,7 +410,8 @@ async function run() {
     $('sortSymbol').textContent =
       tq || a.feed.endsWith(':PERP') ? '合约' : '交易对'
     nodes[s].classList.add('selected')
-    $(f).classList.add('active')
+    $(f)?.classList.add('active')
+    updatePoint(a, f)
     for (const key of frames) $(key).hidden = !a.frames.includes(key)
     $('source').textContent = a.label
     $('currency').textContent = a.quote
@@ -434,7 +437,12 @@ async function run() {
     book = null
     trades = []
     switchTab(tab)
-    chart.change(a.symbol, names[f], a.precision, seconds[f])
+    chart.change(
+      a.symbol,
+      names[f] ?? points(f) + '点',
+      a.precision,
+      seconds[f] ?? 0,
+    )
     status(false)
     const ws = (socket = new WebSocket(
       (location.protocol === 'https:' ? 'wss://' : 'ws://') +
@@ -460,7 +468,7 @@ async function run() {
     function draw() {
       queued = false
       if (socket !== ws) return
-      if (bars.size) {
+      if (bars.size || full) {
         chart.apply([...bars.values()], full)
         bars.clear()
         full = false

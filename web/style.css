@@ -859,10 +859,47 @@ dialog:has(.studyPanel) {
   pointer-events: none;
   background: #243248;
   color: #d9e6fb;
-  font: 600 11px/18px ui-monospace, monospace;
+  font:
+    600 11px/18px ui-monospace,
+    monospace;
   text-align: center;
 }
 .barCountdown.urgent {
   background: #ffbf55;
   color: #211a0d;
+}
+.pointSettings {
+  width: min(340px, 88vw);
+  padding: 22px;
+  color: #e4ecfc;
+  background: #171e2b;
+  border: 1px solid #354258;
+  border-radius: 12px;
+}
+.pointSettings p {
+  line-height: 1.7;
+  color: #a4b2c9;
+  font-size: 13px;
+}
+.pointSettings label,
+.pointSettings footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pointSettings input {
+  width: 60%;
+  padding: 8px;
+  background: #101520;
+  border: 1px solid #495a77;
+  border-radius: 5px;
+  color: inherit;
+}
+.pointSettings footer {
+  margin-top: 20px;
+  justify-content: flex-end;
+}
+#pointFrame {
+  white-space: nowrap;
 }

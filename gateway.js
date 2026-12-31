@@ -1,3 +1,4 @@
+import { acceptsFrame } from './market/frames.js'
 import { profile } from './market/studies.js'
 import { Series } from './market/indicators.js'
 function compute(series, { time, open, high, low, close, volume }) {
@@ -115,7 +116,7 @@ export class Gateway {
   join(ws, id, frame, { barsOnly = false, details = true, studies } = {}) {
     const e = this.engine,
       m = e.instruments.get(id)
-    if (!m?.frames.includes(frame)) return ws.close(1008)
+    if (!acceptsFrame(m, frame)) return ws.close(1008)
     e.activate(m.feed)
     if (!barsOnly) this.clients.add(ws)
     const detachStatus = barsOnly ? null : this.attach(ws, m.feed)
