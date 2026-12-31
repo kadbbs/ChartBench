@@ -295,18 +295,27 @@ export class Protection {
     }, 250)
   }
   async positions(market) {
-    const r = await this.account.call(
-      'GET',
-      '/api/v3/position/current-position',
-      market,
-    )
-    if (!Array.isArray(r?.list)) throw Error('未能读取持仓')
-    return r.list.filter(
-      (x) =>
-        x.symbol === market.symbol &&
-        x.category.toUpperCase() === market.category &&
-        decimal(x.total) > 0n,
-    )
+    const path = '/api/v3/position/current-position'
+    const read = async (query) => {
+      const data = await this.account.call('GET', path, query)
+      return Array.isArray(data) ? data : data?.list
+    }
+    let rows = await read(market)
+    // An absent list is ambiguous. Verify with the category-wide snapshot.
+    if (!Array.isArray(rows))
+      rows = await read({ category: market.category })
+    if (!Array.isArray(rows))
+      throw Error('未能读取持仓：单合约和全品类查询均未返回持仓列表')
+    return rows.filter((x) => {
+      if (
+        typeof x?.symbol !== 'string' ||
+        !x.symbol.trim() ||
+        typeof x.category !== 'string' ||
+        x.category.toUpperCase() !== market.category
+      )
+        throw Error('未能读取持仓：合约信息异常')
+      return x.symbol.toUpperCase() === market.symbol && decimal(x.total) > 0n
+    })
   }
   // Some UTA responses omit tpslMode. Only infer it for our acknowledged full orders.
   fullOrders = new Set()
