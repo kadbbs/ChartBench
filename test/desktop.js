@@ -58,13 +58,15 @@ try {
   assert.equal(await page.innerText('#qtyUnit'), 'BTC')
   await page.selectOption('#venue', 'PERP')
   assert.equal(await page.inputValue('#position'), 'one')
-  assert.equal(await page.innerText('#sell'), '开空')
+  assert.deepEqual(
+    await page.locator('#ticket .choice button').allInnerTexts(),
+    ['多', '空', '平'],
+  )
   await page.click('#sell')
   assert.match(await page.innerText('#submit'), /开空/)
-  await page.click('#closeShort')
-  assert.match(await page.innerText('#submit'), /平空 · 只减仓/)
-  await page.click('#closeLong')
-  assert.match(await page.innerText('#submit'), /平多/)
+  await page.click('#closePos')
+  assert.equal(await page.isDisabled('#submit'), true)
+  assert.equal(await page.getAttribute('#closePos', 'aria-pressed'), 'true')
   await page.waitForSelector('#legend b')
   assert.equal(await page.isDisabled('#submit'), true)
   await page.click('#types [value="chase"]')
@@ -80,13 +82,13 @@ try {
   assert.equal(await page.inputValue('#seconds'), '15')
   assert.equal(await page.isVisible('#takerRow'), false)
   await page.click('#exitPolicy')
-  await page.click('#closeLong')
+  await page.click('#closePos')
   assert.match(await page.innerText('#policy'), /8 秒后转市价/)
   await page.selectOption('#symbol', 'ETHUSDT')
-  await page.click('#closeLong')
+  await page.click('#closePos')
   assert.match(await page.innerText('#policy'), /5 秒后撤单/)
   await page.selectOption('#symbol', 'BTCUSDT')
-  await page.click('#closeLong')
+  await page.click('#closePos')
   assert.match(await page.innerText('#policy'), /8 秒后转市价/)
   await page.click('#types [value="market"]')
   await page.click('#keys')
@@ -119,6 +121,8 @@ try {
     })
   })
   await page.waitForSelector('.holding', { state: 'detached' })
+  assert.equal(await page.isDisabled('#submit'), true)
+  assert.match(await page.innerText('#submit'), /无持仓/)
   await app.evaluate(() => {
     const { category, total, ...row } = globalThis.mockPositions[0]
     globalThis.channels.position({
@@ -195,13 +199,15 @@ try {
   await page.click('#deskOpen')
   await page.click('#hotkeys summary')
   await page.press('#bind-buy', 'Alt+J')
+  await page.press('#bind-closePos', 'Alt+K')
   await page.click('#deskClose')
   await page.waitForSelector('#state.up')
   await page.waitForSelector('body:not(.tradeLocked) #buy:enabled')
   await page.focus('#deskOpen')
   await page.keyboard.press('Alt+J')
   assert.equal(await page.getAttribute('#buy', 'aria-pressed'), 'true')
-  await page.click('#closeLong')
+  await page.keyboard.press('Alt+K')
+  assert.match(await page.innerText('#submit'), /平多 · 只减仓/)
   await page.fill('#qty', '0.001')
   await page.click('#submit')
   await page.waitForSelector('.order button')
@@ -220,9 +226,38 @@ try {
   await page.waitForFunction(
     () => document.querySelector('#bestPrice').textContent === '50000.1',
   )
-  await page.click('#closeShort')
+  await app.evaluate(() => {
+    const row = globalThis.mockPositions[0]
+    globalThis.channels.position({
+      ...row,
+      posSide: 'short',
+      size: row.total,
+      updatedTime: '103',
+    })
+  })
+  await page.waitForSelector('#submit:has-text("双向持仓")')
+  assert.equal(await page.isDisabled('#submit'), true)
+  await app.evaluate(() => {
+    const row = globalThis.mockPositions[0]
+    globalThis.channels.position({ ...row, size: '0', updatedTime: '104' })
+  })
+  await page.waitForSelector('#submit:has-text("平空")')
   assert.equal(await page.innerText('#bestPrice'), '50000')
-  await page.click('#closeLong')
+  await app.evaluate(() => {
+    const row = globalThis.mockPositions[0]
+    globalThis.channels.position({
+      ...row,
+      posSide: 'short',
+      size: '0',
+      updatedTime: '105',
+    })
+    globalThis.channels.position({
+      ...row,
+      size: row.total,
+      updatedTime: '106',
+    })
+  })
+  await page.waitForSelector('#submit:has-text("平多")')
   await app.evaluate(() => globalThis.pushBook('50001', '50001.1'))
   await page.waitForFunction(
     () => document.querySelector('#bestPrice').textContent === '50001.1',
@@ -276,7 +311,13 @@ try {
   await page.waitForSelector('#markDialog', { state: 'hidden' })
   assert.equal(await app.evaluate(() => globalThis.placeCount), 3)
   await markAt(140)
-  await page.click('#markChoices [value=closeLong]')
+  assert.deepEqual(await page.locator('#markChoices button').allInnerTexts(), [
+    '多',
+    '空',
+    '平',
+  ])
+  await page.click('#markChoices [value=closePos]')
+  assert.match(await page.innerText('#markSend'), /平多/)
   const price = (await page.innerText('#markPrice')).split(' ')[0]
   assert.equal(await page.inputValue('#markQty'), '0.001')
   await page.waitForSelector('#markEstimate:has-text("单边手续费")')
@@ -318,7 +359,7 @@ try {
     copied,
   )
   await markAt(135)
-  await page.click('#markChoices [value=closeLong]')
+  await page.click('#markChoices [value=closePos]')
   const price25 = (await page.innerText('#markPrice')).split(' ')[0]
   await page.click('#markParts button:text("25%")')
   await page.waitForSelector('.order')
@@ -630,7 +671,7 @@ try {
   assert.equal(await page.inputValue('#qty'), '1234')
   await page.selectOption('#sizeMode', 'margin')
   assert.equal(await page.inputValue('#qty'), '50')
-  await page.click('#closeShort')
+  await page.click('#closePos')
   assert.equal(await page.inputValue('#qty'), '0.001')
   await page.click('#ind')
   assert.equal(await page.isChecked('#indBody input[name=macd]'), false)

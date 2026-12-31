@@ -273,13 +273,14 @@ export async function checkIntent(account, market, input, qty = input.qty) {
     : (await account.call('GET', '/api/v3/account/settings'))?.holdMode
   if (actual !== mode || rows.some((row) => row.holdMode !== mode))
     throw Error('持仓模式不一致，请核对 Bitget 账户与下单面板')
-  if (mode !== 'one_way_mode') return
+  if (mode !== 'one_way_mode' && !input.reduce) return
   const direction = (input.side === 'buy') !== input.reduce ? 'long' : 'short'
   if (!input.reduce) {
     if (rows.some((row) => row.posSide !== direction))
       throw Error('已有反向仓位，请先平仓后再开仓')
     return
   }
+  if (rows.length > 1) throw Error('持仓方向不唯一，请从仓位栏分别平仓')
   const pos = rows.find((row) => row.posSide === direction)
   if (!pos)
     throw Error(direction === 'long' ? '没有可平的多仓' : '没有可平的空仓')

@@ -387,3 +387,34 @@ test('chart order keeps selected level for USDT sizing, forces maker and rejects
   )
   assert.equal(sent.length, 1)
 })
+
+test('single close requires one matching position and available quantity in either account mode', async () => {
+  for (const [positionMode, holdMode] of [
+    ['one', 'one_way_mode'],
+    ['hedge', 'hedge_mode'],
+  ]) {
+    const rows = [{ posSide: 'short', available: '0.01', holdMode }]
+    const account = { guard: { positions: async () => rows } }
+    const intent = {
+      ...limit,
+      positionMode,
+      reduce: true,
+      side: 'buy',
+      qty: '0.005',
+    }
+    await checkIntent(account, perp, intent)
+    const order = orderDraft(perp, intent, rule)
+    assert.equal(order.side, 'buy')
+    if (positionMode === 'one') assert.equal(order.reduceOnly, 'yes')
+    else assert.equal(order.posSide, 'short')
+    rows.push({ posSide: 'long', available: '0.01', holdMode })
+    await assert.rejects(checkIntent(account, perp, intent), /不唯一/)
+    rows.shift()
+    await assert.rejects(checkIntent(account, perp, intent), /空仓/)
+    rows[0].available = '0'
+    await assert.rejects(
+      checkIntent(account, perp, { ...intent, side: 'sell' }),
+      /超过可平/,
+    )
+  }
+})

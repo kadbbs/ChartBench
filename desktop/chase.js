@@ -216,7 +216,12 @@ export class Chase {
           throw Error('追单仓位已变化，停止平仓')
       }
     }
-    if (!this.count || this.input.positionMode === 'one' || this.input.anchor) {
+    if (
+      !this.count ||
+      this.input.positionMode === 'one' ||
+      this.input.reduce ||
+      this.input.anchor
+    ) {
       if (!this.input.anchor)
         await checkIntent(
           this.account,

@@ -190,6 +190,7 @@ export function guardPanel(chart, invoke, context, redraw) {
     if (
       (!p && sizeMode === 'base' && (!mode || asset.feed !== 'BITGET:PERP')) ||
       busy ||
+      !side ||
       !$('qty').value
     )
       return

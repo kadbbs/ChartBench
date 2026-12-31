@@ -187,6 +187,7 @@ api.account?.((data) => {
 let guards = []
 function renderDetails(positions = [], strategies = [], zones = {}) {
   current = current.filter((item) => item.field === 'price')
+  holdings = positions
   guards = strategies
   strip.update(positions, asset)
   const box = $('orderList')
@@ -294,6 +295,13 @@ function renderDetails(positions = [], strategies = [], zones = {}) {
     line.append(cancel)
     box.append(line)
   }
+  if (closing) {
+    if (side !== closeTarget().side) $('activation').value = ''
+    syncDirection()
+    renderBest()
+    panel.update()
+  }
+  if (marked?.reduce && markDialog.open) markIntent('closePos')
   redrawLevels()
 }
 
@@ -318,11 +326,32 @@ const px = (x) =>
   })
 let closing = false
 const isClose = () => closing
-const intents = {
-  buy: ['buy', false, '开多'],
-  sell: ['sell', false, '开空'],
-  closeLong: ['sell', true, '平多'],
-  closeShort: ['buy', true, '平空'],
+const intents = { buy: '多', sell: '空', closePos: '平' }
+let holdings = []
+function closeTarget() {
+  if (!mode) return { error: '请先连接 API' }
+  if (!holdings.length) return { error: '当前合约无持仓' }
+  if (holdings.length !== 1) return { error: '双向持仓，请从仓位栏分别平仓' }
+  const row = holdings[0]
+  if (!['long', 'short'].includes(row.posSide))
+    return { error: '持仓方向未确认' }
+  if (!(+row.available > 0)) return { error: '暂无可平数量' }
+  return row.posSide === 'long'
+    ? { side: 'sell', title: '平多' }
+    : { side: 'buy', title: '平空' }
+}
+function choiceLabel(id, perp) {
+  return perp || id === 'closePos'
+    ? intents[id]
+    : id === 'buy'
+      ? '买入'
+      : '卖出'
+}
+function actionLabel(id, perp) {
+  if (!perp) return choiceLabel(id, perp)
+  if (id !== 'closePos') return '开' + intents[id]
+  const target = closeTarget()
+  return target.error || target.title
 }
 const policyKey = (reduce = isClose()) =>
   ['chase.v1', mode || 'demo', asset.id, reduce ? 'close' : 'open'].join('.')
@@ -458,7 +487,7 @@ if (!observer)
         $('ticket').requestSubmit($('submit'))
     } else if (
       Object.hasOwn(intents, id) &&
-      (!intents[id][1] || $('venue').value === 'PERP')
+      (id !== 'closePos' || $('venue').value === 'PERP')
     )
       $(id).click()
   })
@@ -834,8 +863,7 @@ function setState() {
     'sizeMode',
     'leverage',
     'position',
-    'closeLong',
-    'closeShort',
+    'closePos',
     'buy',
     'sell',
   ])
@@ -930,9 +958,21 @@ $('setLev').onclick = () =>
 
 function updateSubmit() {
   $('submit').disabled =
-    tradeLocked || busy || !mode || !live || (orderType === 'join' && !best)
+    tradeLocked ||
+    busy ||
+    !mode ||
+    !live ||
+    (closing && !side) ||
+    (orderType === 'join' && !best)
 }
 function renderBest() {
+  if (closing && !side) {
+    $('bestSide').textContent = '同向一价'
+    $('bestPrice').textContent = '—'
+    $('bestPrice').className = ''
+    updateSubmit()
+    return
+  }
   const buy = side === 'buy'
   $('bestSide').textContent =
     (mode === 'demo' ? '模拟' : '') + (buy ? '买一' : '卖一')
@@ -985,6 +1025,7 @@ function updateTicket() {
   if (!supported && orderType === 'chase') orderType = 'limit'
   for (const button of typeButtons)
     button.setAttribute('aria-pressed', String(button.value === orderType))
+  syncDirection()
   syncBest()
   const chase = orderType === 'chase'
   $('activationRow').hidden = !chase || !isClose()
@@ -994,20 +1035,28 @@ function updateTicket() {
   const amount = !perp && market && side === 'buy'
   $('priceLabel').hidden = market || chase || orderType === 'join'
   $('price').required = !market && !chase && orderType !== 'join'
-  $('position').hidden = $('closing').hidden = !perp
+  $('position').hidden = $('closePos').hidden = !perp
   updateSizing(perp, amount)
   $('protect').hidden = !supported || closing
   panel.update()
-
-  let intent
-  for (const [id, [direction, close, title]] of Object.entries(intents)) {
-    const active = direction === side && close === closing
-    const label = perp ? title : direction === 'buy' ? '买入' : '卖出'
-    $(id).textContent = label
+}
+function syncDirection() {
+  const perp = $('venue').value === 'PERP'
+  if (closing) side = closeTarget().side
+  const selected = closing ? 'closePos' : side
+  for (const id of Object.keys(intents)) {
+    const active = id === selected
+    $(id).textContent = choiceLabel(id, perp)
     $(id).classList.toggle('chosen', active)
     $(id).setAttribute('aria-pressed', String(active))
-    if (active) intent = label
   }
+  if (closing && !side) {
+    $('submit').classList.remove('red')
+    $('submit').textContent = closeTarget().error
+    return
+  }
+  const intent = actionLabel(selected, perp)
+  const chase = orderType === 'chase'
   $('submit').textContent =
     (mode === 'live' ? '实盘 · ' : '') +
     (chase
@@ -1024,7 +1073,12 @@ let marked
 const markDialog = $('markDialog')
 function markState() {
   $('markSend').disabled =
-    tradeLocked || !mode || !live || busy || !$('markQty').value.trim()
+    tradeLocked ||
+    !mode ||
+    !live ||
+    busy ||
+    !marked?.side ||
+    !$('markQty').value.trim()
 }
 let estimateRevision = 0
 async function markEstimate() {
@@ -1032,7 +1086,7 @@ async function markEstimate() {
   const label = $('markEstimate')
   label.textContent = ''
   const qty = $('markQty').value.trim()
-  if (!mode || !qty || !marked || $('venue').value !== 'PERP') return
+  if (!mode || !qty || !marked?.side || $('venue').value !== 'PERP') return
   const result = await invoke('preview', {
     ...marked,
     qty,
@@ -1048,7 +1102,8 @@ async function markEstimate() {
       Math.max(6, innerHeight - markDialog.offsetHeight - 8) + 'px'
 }
 function markIntent(id) {
-  const [direction, reduce, title] = intents[id]
+  const reduce = id === 'closePos'
+  const direction = reduce ? closeTarget().side : id
   const perp = $('venue').value === 'PERP'
   const kind = perp && !reduce ? $('sizeMode').value : 'base'
   const key = sizeKey() + '.' + (reduce ? 'close' : kind)
@@ -1090,10 +1145,9 @@ function markIntent(id) {
   ]
     .filter(Boolean)
     .join(' · ')
-  $('markSend').textContent =
-    (mode === 'live' ? '实盘' : '模拟盘') +
-    ' · 挂单' +
-    (perp ? title : direction === 'buy' ? '买入' : '卖出')
+  $('markSend').textContent = direction
+    ? (mode === 'live' ? '实盘' : '模拟盘') + ' · 挂单' + actionLabel(id, perp)
+    : closeTarget().error
   $('markSend').classList.toggle('red', direction === 'sell')
   markExtras(reduce, direction)
   markState()
@@ -1101,7 +1155,7 @@ function markIntent(id) {
 }
 $('grid').addEventListener('contextmenu', (e) => {
   e.preventDefault()
-  if (observer || busy || !asset || marked || !live) return
+  if (observer || busy || !asset || markDialog.open || !live) return
   const pane = chart.active()
   if (!pane.plot.contains(e.target)) return
   const rect = pane.plot.getBoundingClientRect()
@@ -1118,18 +1172,16 @@ $('grid').addEventListener('contextmenu', (e) => {
   $('markTitle').textContent = asset.symbol + (perp ? ' · 永续' : ' · 现货')
   $('markPrice').textContent = price + ' USDT'
   $('markChoices').replaceChildren()
-  let active
-  for (const [id, [direction, reduce, title]] of Object.entries(intents)) {
-    if (!perp && reduce) continue
+  for (const id of Object.keys(intents)) {
+    if (!perp && id === 'closePos') continue
     const b = document.createElement('button')
     b.value = id
-    b.textContent = perp ? title : direction === 'buy' ? '买入' : '卖出'
-    b.classList.toggle('red', direction === 'sell')
+    b.textContent = choiceLabel(id, perp)
+    b.classList.toggle('red', id === 'sell')
     b.onclick = () => markIntent(id)
     $('markChoices').append(b)
-    if (side === direction && closing === reduce) active = id
   }
-  markIntent(active)
+  markIntent(closing ? 'closePos' : side)
   redrawLevels()
   markDialog.showModal()
   const { offsetWidth: w, offsetHeight: h } = markDialog
@@ -1147,11 +1199,21 @@ markDialog.onclick = (e) => {
   if (e.target === markDialog) markDialog.close()
 }
 markDialog.onclose = () => {
+  // A queued close event can arrive after a second right-click.
+  if (markDialog.open) return
   marked = null
   redrawLevels()
 }
 $('markSend').onclick = () => {
-  if (!marked || !markDialog.open || tradeLocked || busy || !live || !mode)
+  if (
+    !marked?.side ||
+    (marked.reduce && marked.side !== closeTarget().side) ||
+    !markDialog.open ||
+    tradeLocked ||
+    busy ||
+    !live ||
+    !mode
+  )
     return
   const { key, ...draft } = marked
   const qty = $('markQty').value.trim()
@@ -1252,6 +1314,8 @@ function selectAsset(id) {
     $('task').hidden = true
     $('audit').hidden = true
     current = []
+    holdings = []
+    if (!side) side = 'buy'
     asset = instruments.find((i) => i.id === id)
     $('price').value = ''
     closing = false
@@ -1398,6 +1462,7 @@ $('keys').onclick = () => {
       $('audit').hidden = true
       manual = null
       mode = null
+      holdings = []
       journal.clear()
       strip.update([], asset)
       $('clientOid').value = ''
@@ -1498,7 +1563,14 @@ $('ticket').addEventListener('keydown', (e) => {
 })
 $('ticket').onsubmit = (e) => {
   e.preventDefault()
-  if (tradeLocked || !mode || !live) return
+  if (
+    tradeLocked ||
+    !mode ||
+    !live ||
+    !side ||
+    (closing && side !== closeTarget().side)
+  )
+    return
   act(async () => {
     const type = orderType
     const chase = type === 'chase'
@@ -1576,10 +1648,10 @@ for (const button of typeButtons)
     orderType = button.value
     updateTicket()
   }
-for (const [id, [direction, close]] of Object.entries(intents))
+for (const id of Object.keys(intents))
   $(id).onclick = () => {
-    side = direction
-    closing = close
+    closing = id === 'closePos'
+    if (!closing) side = id
     updateTicket()
   }
 $('symbol').onchange = $('venue').onchange = choose

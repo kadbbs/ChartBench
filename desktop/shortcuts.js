@@ -4,6 +4,9 @@ export function shortcuts(run) {
   try {
     bindings = JSON.parse(localStorage.getItem(key)) || {}
   } catch {}
+  bindings.closePos ??= bindings.closeLong || bindings.closeShort || ''
+  delete bindings.closeLong
+  delete bindings.closeShort
   const combo = (e) =>
     (e.altKey ? 'Alt+' : '') +
     (e.ctrlKey ? 'Ctrl+' : '') +
@@ -14,8 +17,7 @@ export function shortcuts(run) {
   for (const [id, name] of Object.entries({
     buy: '开多 / 买入',
     sell: '开空 / 卖出',
-    closeLong: '平多',
-    closeShort: '平空',
+    closePos: '平仓',
     submit: '提交当前委托',
     lock: '锁定交易',
   })) {

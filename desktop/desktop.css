@@ -125,13 +125,11 @@ form {
   height: 36px;
 }
 #buy.chosen,
-#closeShort.chosen,
 #submit {
   background: #138a70;
   color: white;
 }
 #sell.chosen,
-#closeLong.chosen,
 #submit.red {
   background: #ce4357;
   color: white;
@@ -382,16 +380,20 @@ dialog {
   font-size: 12px;
 }
 
-#buy:not(.chosen),
-#closeShort:not(.chosen) {
+#buy:not(.chosen) {
   color: #48d7b0;
 }
-#sell:not(.chosen),
-#closeLong:not(.chosen) {
+#sell:not(.chosen) {
   color: #ff8294;
 }
-#closing {
-  display: contents;
+#closePos,
+#markChoices [value='closePos'] {
+  color: #ffcb75;
+}
+#closePos.chosen,
+#markChoices [value='closePos'][aria-pressed='true'] {
+  color: #1b2130;
+  background: #f3bb60;
 }
 #sizing,
 #leverageRow {
