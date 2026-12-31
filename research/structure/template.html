@@ -1,0 +1,138 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse · BTC / ETH 半年多周期回测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d121b;color:#e4ebf6;font:15px/1.65 system-ui;font-variant-numeric:tabular-nums}main{max-width:1140px;margin:auto;padding:36px 20px 70px}
+header{border-bottom:1px solid #293447;padding-bottom:20px}small,.muted,p{color:#a7b6cb}h1{font-size:clamp(25px,4vw,36px);margin:8px 0}h2{font-size:21px;margin:32px 0 12px}strong,.blue{color:#87baff}b{color:#f5f8fc}p{margin:8px 0}.cards,.pair{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}.pair{grid-template-columns:1fr 1fr}.box,.cards div{background:#151e2c;border:1px solid #263449;border-radius:12px;padding:17px;min-width:0}.cards b{display:block;font-size:26px}.loss{color:#ff8792}.pos{color:#52d8b8}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}td,th{padding:8px;text-align:right;border-bottom:1px solid #29364a}th{font-size:13px;font-weight:500;color:#9eb0ca}td:first-child,th:first-child{text-align:left}canvas{display:block;width:100%;height:230px}#candles{height:365px}button,select,input{font:inherit;background:#1f3048;color:#e5efff;border:1px solid #385278;border-radius:6px;padding:6px 11px}button,select{cursor:pointer}button:hover{background:#33527d}#reveal{background:#295eb8}#index{width:90px}#controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#summary{padding-top:15px}#answer{min-height:32px}summary{cursor:pointer}details{margin-top:24px}a{color:#87baff}
+@media(max-width:750px){.cards{grid-template-columns:1fr 1fr}.pair{grid-template-columns:1fr}.box,.cards div{padding:10px}main{padding:19px 10px}.cards b{font-size:21px}}
+</style>
+<main><header><strong>PULSE　 /　 策略研究　 01</strong>
+<h1>4H 看方向，1H 确认，15m 找转折</h1>
+<div class="muted">Bitget · BTCUSDT / ETHUSDT 永续　｜　2026.07.01 13:00 — 12.31 13:00　北京时间</div>
+<p>只在 4H 与 1H 同向时识别 15 分钟形态。5 分钟仅模拟成交和持仓变化。以 10,000 USDT 为起点，每笔名义金额约 1,000 USDT。结果属于历史模拟。</p></header>
+<div id="metrics" class="cards"></div>
+<section class="box"><b>合并权益 · USDT</b><canvas id="equity"></canvas><p id="costs"></p></section>
+<p id="robust"></p><h2>每月表现</h2><section class="box scroll" id="month"></section>
+<p>首尾月份不完整。收益按盯市权益的月度变动统计，笔数按最终退出时间统计。</p>
+<h2>交易结果拆分</h2><div class="box scroll" id="symbols"></div>
+<div class="pair"><div class="box scroll" id="patterns"></div><div class="box scroll" id="exits"></div></div>
+<p id="break"></p>
+<h2>参数对照</h2><div class="box scroll" id="variants"></div>
+<p>每次只更换表内所述条件，其余沿用基准。出场时间会影响后续入场机会。对照均使用相同历史，不能视为样本外验证。</p>
+<h2>逐笔看图 · 你会做这一笔吗？</h2>
+<section class="box">
+<div id="controls"><select id="asset"><option value="">全部合约</option><option>BTCUSDT</option><option>ETHUSDT</option></select>
+<select id="pattern"><option value="">全部形态</option><option>W底</option><option>M顶</option><option>底底高</option><option>顶顶低</option></select>
+<button id="prev">上一笔</button><input id="index" type="number" min="1" value="1" aria-label="序号"><span id="count"></span><button id="next">下一笔</button><button id="random">随机</button><button id="reveal">查看后续</button></div>
+<div id="summary"></div><div class="pair"><div><small>4 小时 · 主趋势</small><canvas id="four" style="height:195px"></canvas></div><div><small>1 小时 · 趋势确认　<span style="color:#ffcb6b">EMA20</span>　<span style="color:#87baff">EMA50</span></small><canvas id="hours" style="height:195px"></canvas></div></div><small>15 分钟 · 形态和退出计划</small><canvas id="candles"></canvas><div id="answer"></div><small>A、B 为两次转折，N 为颈线参考点。先看入场前 90 根 15 分钟 K 线。查看后续时最多显示入场后 160 根，虚线标示入场时刻。价格线表示原始计划。</small><details id="detail"><summary>5 分钟 · 展开查看执行细节</summary><canvas id="five"></canvas></details></section>
+<h2>模型与局限</h2><section class="box">
+<p>已收盘 4H 与 1H 均满足 EMA20 高于 EMA50 且比各自三根前高才做多，反向做空。15 分钟收盘从候选极值反转 1.5 ATR14 后确认。两转折相隔 4–48 根，距颈线均至少 1.5 ATR。高低差在 0.5 ATR 内归为 W 或 M，顺势抬底或压顶 0.5–2 ATR 归为底底高或顶顶低。</p>
+<p>下一根开盘模拟市价入场，结构外 0.25 ATR 止损。1R 平一半，余仓止损移至成交入场价，3R 平余仓。市价每边 0.06% 手续费、0.01% 不利滑点，止盈限价触价全成，手续费 0.02%。未模拟排队、部分成交、延迟或标记价与成交价的差异。</p>
+<p id="limits"></p><p id="fund"></p>
+<p>数据来自 <a href="https://www.bitget.com/docs/catalog/classic-contract-market/classic-contract-market">Bitget 公开合约行情接口</a>。不包含个人账户或真实交易记录。盈利因子为净盈利总额除以净亏损绝对值。</p></section>
+</main>
+<script>
+const d=/*DATA*/,s=d.summary,$=x=>document.getElementById(x),f=n=>n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}),pct=n=>f(n)+'%',money=n=>'<span class="'+(n<0?'loss':'pos')+'">'+f(n)+'</span>'
+const date=t=>new Date((t+28800)*1000).toISOString().slice(5,16).replace('T',' ')
+const study=d.experiment,base=study?.period??15
+if(study){
+ const trend=base===15?'4H + 1H':'4H'
+ document.querySelector('h1').textContent=trend+' 看方向，'+base+' 分钟形态，B 点下一根入场'
+ document.querySelector('header p').textContent='B 收盘后下一根开盘模拟入场。所有初始保护价格按 '+base+' 分钟形态冻结。起始 10,000 USDT，每笔名义金额约 1,000 USDT。'
+ $('variants').nextElementSibling.textContent='同一历史区间，下一根内随机选取小周期开盘，共 100 次。平均净盈亏 '+f(study.mean)+' USDT，中位数 '+f(study.median)+' USDT，盈利 '+study.wins+' 次。触及目标或止损后不再进场。'
+ const box=$('candles')
+ box.previousElementSibling.textContent=base+' 分钟 · 形态和退出计划'
+ $('answer').nextElementSibling.textContent='A、B 为两次转折，N 为颈线。先看入场前 90 根形态周期 K 线。查看后续时最多显示 160 根，虚线标示入场时刻。'
+ if(base===60){
+   $('hours').parentElement.style.display='none'
+   $('four').parentElement.parentElement.style.gridTemplateColumns='1fr'
+   $('detail').querySelector('summary').textContent='15 分钟 · 展开查看入场窗口'
+ }
+ const rules=$('limits').parentElement.querySelectorAll('p')
+ rules[0].textContent=trend+' 已收盘趋势同向。A、N 先确认，B 创出 N 后的极值且收回至少 0.5 ATR 即可成为候选。不使用后续 K 线回填。M/W 容差试取 0.6 ATR，参考已知案例，属于样本内校准。'
+ rules[1].textContent='结构外 0.25 ATR 止损，颈线减半，余仓移至入场价，远端目标由颈线延伸一倍 B 到颈线的距离。按市价费率 0.06%、不利滑点 0.01%、限价止盈费率 0.02% 估算，未模拟排队、部分成交、延迟。'
+ if(study.case){
+   const b=document.createElement('button');b.textContent='9 月 11 日示例';$('controls').prepend(b)
+   b.onclick=()=>{$('asset').value=$('pattern').value='';list=d.trades;go(study.case)}
+ }
+}
+function table(id,headers,rows){$(id).innerHTML='<table><tr>'+headers.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>'}
+$('metrics').innerHTML=[['估算净盈亏 · USDT',money(s.net)],['半年收益率',pct(s.ret)],['最大回撤',pct(s.dd)],['胜率 · '+s.count+' 笔',pct(s.win)]].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')
+$('costs').innerHTML='期末权益 <b>'+f(10000+s.net)+'</b>。含滑点毛盈亏 '+money(s.gross)+'，手续费 '+f(s.fees)+'，已知资金费净收支 '+money(-s.fund)+'。滑点约 '+f(s.slip)+'，已计入成交价。'
+const best=d.trades.map(t=>t.net).sort((a,b)=>b-a)
+$('robust').innerHTML='稳健性检查　前四个月累计 '+money(d.months[3][4]-10000)+' USDT。单笔平均净盈亏 '+money(s.mean)+' USDT。仅从账面扣除盈利最大的两笔后，累计为 '+money(s.net-best[0]-best[1])+' USDT，未重算其他交易。'
+table('month',['月份','平仓笔数','盈亏 USDT','当月收益率','月末权益'],d.months.map(([m,n,p,r,e])=>[m+' 月',n,money(p),pct(r),f(e)]))
+const overview=(id,head,rows)=>table(id,[head,'交易数','胜率','净盈亏 USDT','均笔盈亏','最大回撤','盈利因子'],Object.entries(rows).map(([k,r])=>[k,r.count,pct(r.win),money(r.net),f(r.mean),pct(r.dd),f(r.pf)]))
+overview('symbols','合约（各以 1 万独立计算）',d.symbols)
+overview('variants','对照条件',d.rows)
+for(const [id,title] of [['patterns','形态'],['exits','余仓退出']])table(id,[title,'笔数','胜率','净盈亏','每笔'],d[id].map(([k,n,w,p,m])=>[k,n,pct(w),money(p),f(m)]))
+$('break').textContent='第一档止盈触达率 '+pct(s.tp1)+'，远端止盈触达率 '+pct(s.tp2)+'。保本止损一行按整笔盈亏统计，包含第一档已兑现的部分。'
+$('limits').textContent='可能发生先后顺序冲突的 5 分钟 K 线用 1 分钟数据细分，基准仍有 '+s.ambiguous+' 笔存在同分钟歧义，按止损优先。最大回撤按 5 分钟收盘盯市，最大回撤时刻 '+d.peakdd.slice(0,16)+'。'
+$('fund').textContent='仅取得 10 月 2 日 16:00 起的资金费率。此前有 '+d.unpriced+' 笔跨过估计结算时点，缺失部分暂计零。若每次均支出或收入 0.01%，对总盈亏的影响约 ±'+f(s.unknown*.0001)+' USDT。这是情景估算，不是上下界。'
+function plot(id,lo,hi){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,r=devicePixelRatio,ctx=el.getContext('2d')
+ el.width=w*r;el.height=h*r;ctx.scale(r,r);ctx.font='11px system-ui'
+ const left=8,right=w-81,y=n=>16+(h-48)*(hi-n)/(hi-lo)
+ function line(a,b,c,e,color,dash=[]){ctx.strokeStyle=color;ctx.beginPath();ctx.setLineDash(dash);ctx.moveTo(a,b);ctx.lineTo(c,e);ctx.stroke();ctx.setLineDash([])}
+ function text(t,x,y,color='#9baec7'){ctx.fillStyle=color;ctx.fillText(t,x,y)}
+ for(let i=0;i<5;i++){const value=lo+(hi-lo)*i/4;line(left,y(value),right,y(value),'#2a384d');text(f(value),right+5,y(value)+4)}
+ return {ctx,left,right,h,y,line,text}
+}
+function equity(){
+ const a=[10000,...d.equity],{ctx,left,right,h,y,line,text}=plot('equity',Math.min(...a)-50,Math.max(...a)+50)
+ const x=i=>left+(right-left)*i/(a.length-1)
+ ctx.strokeStyle='#7cb5ff';ctx.beginPath();a.forEach((v,i)=>ctx.lineTo(x(i),y(v)));ctx.stroke()
+ for(let i=0;i<6;i++)text((7+i)+' 月',x(i*(a.length-1)/6),h-7)
+}
+function hourly(symbol,i,stride,id){
+ const bars=d.candles[symbol],a=[]
+ let fast,slow
+ for(let j=stride-((d.warm/300)%stride);j<=i;j+=stride){
+   const b=bars.slice(Math.max(0,j-stride),j),c=b.at(-1)[3]
+   fast=fast==null?c:fast+(c-fast)*2/21
+   slow=slow==null?c:slow+(c-slow)*2/51
+   if(j>i-72*stride && j>=stride)a.push([b[0][0],Math.max(...b.map(r=>r[1])),Math.min(...b.map(r=>r[2])),c,fast,slow])
+ }
+ const v=a.flat(),lo=Math.min(...v),hi=Math.max(...v),pad=(hi-lo)*.05
+ const {ctx,left,right,h,y,line,text}=plot(id,lo-pad,hi+pad)
+ const step=(right-left)/a.length,x=j=>left+(j+.5)*step
+ a.forEach(([o,b,l,c],j)=>{const color=c>=o?'#42d7b2':'#ff7889';line(x(j),y(b),x(j),y(l),color);ctx.fillStyle=color;ctx.fillRect(x(j)-step*.34,y(Math.max(o,c)),Math.max(1,step*.68),Math.max(1,Math.abs(y(c)-y(o))))})
+ for(let j=1;j<a.length;j++)for(const k of [4,5])line(x(j-1),y(a[j-1][k]),x(j),y(a[j][k]),k===4?'#ffcb6b':'#87baff')
+ const span=stride*300,t=Math.floor((d.warm+i*300)/span)*span
+ text(date(t-a.length*span),left,h-7);text(date(t-span),right-86,h-7)
+}
+let reveal=false,list=d.trades
+function show(){
+ const idx=+$('index').value-1,t=list[idx];if(!t)return
+ const i=(t.opened-d.warm)/300
+ hourly(t.symbol,i,48,'four')
+ if(base!==60)hourly(t.symbol,i,12,'hours')
+ function tradeGraph(stride,id){
+ const period=300*stride,first=i/stride-90,last=reveal?Math.min(i/stride+160,Math.floor((t.closed-d.warm)/period)+10):i/stride
+ const data=[],bars=d.candles[t.symbol]
+ for(let j=first*stride;j<Math.min(last*stride,bars.length);j+=stride){
+ const part=bars.slice(j,j+stride)
+ data.push([part[0][0],Math.max(...part.map(r=>r[1])),Math.min(...part.map(r=>r[2])),part.at(-1)[3]])
+ }
+ const prices=data.flatMap(b=>[b[1],b[2]]).concat([t.stop,t.tp2])
+ const hi=Math.max(...prices),lo=Math.min(...prices),pad=(hi-lo)*.08
+ const {ctx,left,right,h,y,line,text}=plot(id,lo-pad,hi+pad)
+ const step=(right-left)/data.length,x=j=>left+(j+.5)*step
+ data.forEach(([o,b,l,c],j)=>{const color=c>=o?'#42d7b2':'#ff7889';line(x(j),y(b),x(j),y(l),color);ctx.fillStyle=color;ctx.fillRect(x(j)-step*.34,y(Math.max(o,c)),Math.max(1,step*.68),Math.max(1,Math.abs(y(c)-y(o))))})
+ if(stride===base/5)for(const [tm,v,k] of [[t.first,t.a,'A'],[t.neck,t.neck_price,'N'],[t.second,t.b,'B']]){
+ const a=x((tm-d.warm)/period-first),b=y(v);ctx.fillStyle='#ffcb6b';ctx.beginPath();ctx.arc(a,b,3,0,Math.PI*2);ctx.fill();text(k,a-4,b+((t.side==='多')===(k!=='N')?16:-7),'#ffcb6b')}
+ for(const [p,k,col] of [[t.stop,'SL','#ff8994'],[t.entry,'入场','#cbd7ea'],[t.tp1,'TP1','#43d0aa'],[t.tp2,'TP2','#43d0aa']]){line(left,y(p),right,y(p),col,[3,5]);text(k,left+3,y(p)-4,col)}
+ if(reveal)line(x(89.5),12,x(89.5),h-30,'#aabbcf',[4,4])
+ text(date(d.warm+first*period),left,h-7);text(date(d.warm+(first+data.length-1)*period),right-86,h-7)
+ }
+ tradeGraph(base/5,'candles')
+ if($('detail').open)tradeGraph(base===60?3:1,'five')
+ $('summary').textContent=[date(t.opened),t.symbol,t.pattern,t.side,'入场 '+t.entry,'止损 '+t.stop,'TP1 '+t.tp1,'TP2 '+t.tp2].join('　')
+ $('answer').innerHTML=reveal?date(t.closed)+'　'+t.reason+'　整笔净盈亏 '+money(t.net)+' USDT'+(t.ambiguous?'　含同分钟歧义':''):'尚未展示后续行情。'
+ $('count').textContent='/ '+list.length;$('index').max=list.length;$('reveal').textContent=reveal?'隐藏后续':'查看后续'
+}
+function go(n){$('index').value=Math.min(list.length,Math.max(1,Math.floor(n)||1));reveal=false;show()}
+$('asset').onchange=$('pattern').onchange=()=>{list=d.trades.filter(t=>(!$('asset').value||$('asset').value===t.symbol)&&(!$('pattern').value||$('pattern').value===t.pattern));go(1)}
+$('prev').onclick=()=>go(+$('index').value-1);$('next').onclick=()=>go(+$('index').value+1);$('random').onclick=()=>go(1+Math.floor(Math.random()*list.length))
+$('index').onchange=()=>go(+$('index').value);$('reveal').onclick=()=>{reveal=!reveal;show()}
+$('detail').ontoggle=show;window.onresize=()=>{equity();show()};equity();go(study?.case??1)
+</script></html>

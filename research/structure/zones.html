@@ -1,0 +1,65 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse · 4H 分区试仓</title>
+<style>
+body{margin:3vw auto;max-width:1120px;padding:0 12px;font:15px/1.65 system-ui;color:#dce7fa;background:#0b111c}
+main,section{background:#121c2c;border:1px solid #293953;border-radius:12px;padding:16px;margin:16px 0;overflow:auto}
+h1,h2{margin:4px 0 12px}h2{font-size:18px}small,.up{color:#52daba}.down{color:#ff858d}
+p{color:#adbed6;margin:8px 0}button,select{background:#1d304b;border:1px solid #354761;color:inherit;padding:9px;border-radius:6px;max-width:100%;margin-bottom:5px;cursor:pointer}
+#show{background:#2258ba}svg{display:block;width:100%;min-width:675px}
+td,th{text-align:right;border-bottom:1px solid #273851;padding:7px;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{font-weight:400;color:#adc2df}
+</style>
+<small>PULSE　 /　BITGET　 /　4H</small>
+<h1>分区试仓 · 中间位移</h1>
+<select id="win"><option value="recent">2026-07-01 16:00 至 12-31 12:00</option><option value="prior">2025-12-30 16:00 至 2026-07-01 12:00</option></select>
+<main><h2>区边试仓 → 对侧内沿</h2>
+<select id="case"></select> <button id="prev">上一笔</button> <button id="next">下一笔</button> <button id="show">查看后续</button>
+<p id="info"></p><div id="chart"></div><div id="result"></div>
+<p>仅展示实际成交样本，默认只画挂单前已收盘的 4H K 线。红色为空区，青色为多区，色带从当时版本的确认时刻开始。金额为 USDT，时间为北京时间，成交标注按 4H 起始时间。</p></main>
+<section><h2>全部方案 · 两种柱内顺序</h2><div id="stats"></div>
+<p>左侧笔数、到达目标、顺序不明笔数及回撤均取保守情景。若同柱无法判定先后，保守情景优先止损，且不计无法确认在入场之后的止盈。有利情景优先计入可行的止盈。持仓时间不同会改变后续交易。</p>
+<p>本金 10,000，每笔名义约 1,000，含手续费、止损滑点。2026-10-02 16:00 之前资金费暂按零计。回撤采用 4H 收盘权益。宽度系数作用于每个初始价格带，双确认要求上下两侧均有至少两个已确认转折。</p></section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id), time=s=>Date.parse(s.replace(' ','T')+':00+08:00')/1000
+const f=n=>n.toFixed(2), money=n=>'<span class="'+(n<0?'down':'up')+'">'+f(n)+'</span>'
+let d,visible=false
+function refresh(){
+ d=data[$('win').value];$('case').innerHTML=''
+ d.trades.forEach((v,i)=>$('case').add(new Option((i+1)+' · '+v.opened+' · '+v.symbol+' · '+v.side,i)))
+ let html='<table><tr>'+['价格带','挂单','目标','笔数','到达','顺序不明','回撤','保守净额','有利净额'].map(h=>'<th>'+h+'</th>').join('')+'</tr>'
+ for(let i=0;i<d.summary.length;i+=2){
+ let v=d.summary[i],alt=d.summary[i+1]
+ html+='<tr>'+[v.minimum==2?'双确认':v.width+' ×',v.depth?'带内一半':'内沿',v.portion==1?'对侧':'中点',v.count,v.hits,v.ambiguous,f(v.dd)+'%',money(v.net),money(alt.net)].map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+ }
+ $('stats').innerHTML=html+'</table>';draw(false)
+}
+function draw(show){
+ visible=show
+ const t=d.trades[$('case').selectedIndex],at=time(t.opened),end=time(t.closed)
+ const rows=d[t.symbol].filter(b=>b[0]>=at-100*14400&&b[0]<(show?end+14400:at))
+ const low=Math.min(t.stop,t.low_outer,...rows.map(v=>v[3])),high=Math.max(t.stop,t.high_outer,...rows.map(v=>v[2]))
+ const dx=915/(rows.length+3),x=s=>15+dx*((s-rows[0][0])/14400+.5),y=p=>355-327*(p-low)/(high-low)
+ let svg='<svg viewBox="0 0 1040 389">'
+ for(let i=0;i<6;i++){
+ const v=low+i*(high-low)/5
+ svg+='<path stroke="#27364b" d="M12 '+y(v)+'h921"/><text x="940" y="'+(5+y(v))+'" fill="#aec3dd">'+f(v)+'</text>'
+ }
+ for(const [a,b,k,col] of [[t.low_outer,t.low_inner,t.low_known,'#39deb5'],[t.high_inner,t.high_outer,t.high_known,'#ff616d']]){
+ let start=Math.max(12,x(time(k))-dx/2)
+ svg+='<rect x="'+start+'" y="'+y(b)+'" width="'+(932-start)+'" height="'+(y(a)-y(b))+'" fill="'+col+'" fill-opacity=".14" stroke="'+col+'"/>'
+ }
+ for(const [s,o,h,l,c] of rows){
+ const col=c>=o?'#28c5ad':'#fa5b72'
+ svg+='<g stroke="'+col+'"><title>'+new Date((s+28800)*1000).toISOString().slice(0,16)+' · '+[o,h,l,c].join(' / ')+'</title><path d="M'+x(s)+' '+y(h)+'V'+y(l)+'"/><path stroke-width="'+dx*.7+'" d="M'+x(s)+' '+y(o)+'V'+y(c)+'"/></g>'
+ }
+ for(const [v,col] of [[t.stop,'#ff877d'],[t.entry,'#ffd77c'],[t.target,'#8fbaff']])svg+='<path stroke="'+col+'" stroke-dasharray="4 4" d="M12 '+y(v)+'h921"/>'
+ if(show)svg+='<circle cx="'+x(at)+'" cy="'+y(t.entry)+'" r="5" fill="#ffd77c"/><circle cx="'+x(end)+'" cy="'+y(t.exit)+'" r="5" fill="white"/>'
+ $('chart').innerHTML=svg+'<text x="12" y="382" fill="#aabbcc">4H　·　'+(show?'黄点入场，白点退出':'截至挂单前')+'</text></svg>'
+ $('info').innerHTML='挂单 '+t.entry+'　止损 '+t.stop+'　对侧 '+t.target+'　中间空间 '+f(t.high_inner-t.low_inner)+'<br>多区确认 '+t.low_known+'　空区确认 '+t.high_known
+ $('result').innerHTML=show?t.closed+'　'+t.reason+'　'+t.exit+'　净额 '+money(t.net)+(t.ambiguous?'　存在柱内歧义':''):''
+ $('show').textContent=show?'隐藏后续':'查看后续'
+}
+$('win').onchange=refresh;$('case').onchange=()=>draw(false);$('show').onclick=()=>draw(!visible)
+for(const [id,n] of [['prev',-1],['next',1]])$(id).onclick=()=>{$('case').selectedIndex=($('case').selectedIndex+n+d.trades.length)%d.trades.length;draw(false)}
+refresh()
+</script></html>
