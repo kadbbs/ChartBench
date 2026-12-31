@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Protection, protectionPlan, atr14 } from '../core/protection.js'
-import { orderDraft } from '../core/trading.js'
+import { checkIntent, orderDraft } from '../core/trading.js'
 import { Chase } from '../core/chase.js'
 
 const market = { category: 'USDT-FUTURES', symbol: 'BTCUSDT' }
@@ -77,6 +77,54 @@ function fixture(changes = {}) {
   }
   return { guard, p, a, order, requests, events, fill, sink }
 }
+test('position lists accept both envelopes and explicit empty arrays', async () => {
+  const { guard, a } = fixture()
+  const row = { ...market, total: '1' }
+  for (const rows of [[], [row]]) {
+    for (const data of [rows, { list: rows }]) {
+      a.call = async (method, path, query) => {
+        assert.equal(method, 'GET')
+        assert.equal(path, '/api/v3/position/current-position')
+        assert.deepEqual(query, market)
+        return data
+      }
+      assert.deepEqual(await guard.positions(market), rows)
+    }
+  }
+  guard.close()
+})
+test('missing symbol list verifies category and preserves opposite-side checks', async () => {
+  const { guard, a } = fixture()
+  const rows = [{ ...market, symbol: 'ETHUSDT', total: '1' }]
+  const queries = []
+  a.call = async (method, path, query) => {
+    queries.push(query)
+    return query.symbol ? { list: null } : { list: rows }
+  }
+  assert.deepEqual(await guard.positions(market), [])
+  assert.deepEqual(queries, [market, { category: market.category }])
+  rows.push({ ...market, total: '1', holdMode: 'one_way_mode', posSide: 'short' })
+  await assert.rejects(
+    checkIntent(a, market, { ...input, positionMode: 'one' }),
+    /已有反向仓位/,
+  )
+  guard.close()
+})
+test('invalid positions never imply flat, API errors are not retried', async () => {
+  const { guard, a } = fixture()
+  for (const data of [null, {}, { list: null }, [null], [{}]]) {
+    a.call = async () => data
+    await assert.rejects(guard.positions(market), /未能读取持仓/)
+  }
+  let calls = 0
+  a.call = async () => {
+    calls++
+    throw Error('Bitget 40014')
+  }
+  await assert.rejects(guard.positions(market), /40014/)
+  assert.equal(calls, 1)
+  guard.close()
+})
 test('native trigger legs for short, including mark price and explicit execution price', () => {
   const p = plan({
     side: 'sell',
