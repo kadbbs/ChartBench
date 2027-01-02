@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { WebSocketServer } from 'ws'
 import { PointBars } from '../market/points.js'
+import { profile } from '../market/studies.js'
 import { Series } from '../market/indicators.js'
 await import('../scripts/build-web.js')
 const asset = {
@@ -76,7 +77,30 @@ async function selectPoints(page) {
   await page.click('.pointSettings button[type=submit]')
 }
 let pointClient
+let activeStudy
 ws.on('connection', (client, req) => {
+  client.on('message', (raw) => {
+    if (!raw.toString().startsWith('{')) return
+    const key = profile(JSON.parse(raw).studies)
+    const calc = new Series(JSON.parse(key || '{}'))
+    const sample =
+      client === pointClient
+        ? pointBars
+        : Array.from({ length: 360 }, (_, i) => {
+            const close = 100 + 8 * Math.sin(i / 9) + 2 * Math.cos(i / 4)
+            return {
+              time: 1700000000 + i * 3600,
+              open: close - 0.2,
+              high: close + 0.5,
+              low: close - 0.5,
+              close,
+              volume: 10,
+            }
+          })
+    const calculated = sample.map((b) => calc.update(b))
+    activeStudy = { client, key, calculated }
+    client.send(JSON.stringify({ profile: key, bars: calculated }))
+  })
   if (
     new URL(req.url, 'http://localhost').searchParams.get('frame') === 'P50'
   ) {
@@ -202,6 +226,42 @@ try {
   )
   await page.waitForTimeout(500)
   assert.equal(await page.locator('.pluginStatus').textContent(), '')
+  assert.deepEqual(errors, [])
+  page.setDefaultTimeout(5000)
+  await page.click('#ind')
+  await page.click('.pluginTabs button:last-child')
+  await page.locator('.pluginToolbar').getByText('删除').click()
+  await page.click('.pluginTabs button:first-child')
+  await page.click('.toggleIndicators')
+  await page.check('[name=combo]')
+  await page.check('[name=stc]')
+  await page.locator('.trendSettings summary').first().click()
+  await page.getByLabel('Hull 类型').selectOption('2')
+  await page.getByLabel('Hull 类型').selectOption('0')
+  await page.click('#close')
+  await page.waitForFunction(
+    () =>
+      /MHULL \d/.test(document.querySelector('#legend').textContent) &&
+      document.querySelector('.study-stc')?.textContent.includes('0.5'),
+  )
+  assert.ok(await page.locator('.stcNotice').isHidden())
+  await page.mouse.move(0, 0)
+  await page.locator('#plot').screenshot({ path: '/tmp/pulse-combined.png' })
+  const { client, key, calculated } = activeStudy
+  client.send(
+    JSON.stringify({
+      profile: key,
+      patch: [{ ...calculated.at(-1), stcAlert: -1 }],
+    }),
+  )
+  await page.getByText('BTC · STC Red').waitFor()
+  await selectPoints(page)
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#legend').textContent.includes('50点') &&
+      document.querySelector('.study-stc').textContent.includes('0.5'),
+  )
+  assert.ok(await page.locator('.stcNotice').isHidden())
   assert.deepEqual(errors, [])
   await import('../desktop/build.js')
   // Load the shipped desktop page and its actual CSP with a local IPC fixture.

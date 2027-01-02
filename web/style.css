@@ -1120,3 +1120,46 @@ dialog:has(.studyPanel.customMode) {
 #pointFrame {
   white-space: nowrap;
 }
+
+.studyRow.trendSettings {
+  display: block;
+  padding: 6px 0 10px;
+}
+.trendSettings > label {
+  height: 28px;
+  font-weight: 600;
+}
+.trendSettings summary {
+  color: #90baff;
+  cursor: pointer;
+  padding-left: 6px;
+  font-size: 12px;
+}
+.trendSettings section {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(178px, 1fr));
+  gap: 4px 16px;
+  padding: 8px;
+  background: #101725;
+  margin-top: 6px;
+  border-radius: 6px;
+}
+.studyRow.trendSettings section label {
+  justify-content: space-between;
+  height: 32px;
+  font-size: 12px;
+}
+.studyRow.trendSettings section :is(input[type='number'], select) {
+  width: 86px;
+}
+.stcNotice {
+  position: absolute;
+  right: 84px;
+  top: 8px;
+  z-index: 6;
+  padding: 5px 9px;
+  background: #101725;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  pointer-events: none;
+}

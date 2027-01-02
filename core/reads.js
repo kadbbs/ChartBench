@@ -143,7 +143,7 @@ export function registerReads(access, { markets, instruments, gateways }) {
       frame,
       limit,
       key: z.enum(Object.keys(studies)),
-      params: z.array(z.number()).max(3).optional(),
+      params: z.array(z.number()).max(6).optional(),
     },
     async ({ id, frame, key, params = defaults[key], limit = 20 }) => {
       const checked = settingsFor(key, { params }).params

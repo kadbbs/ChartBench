@@ -1,3 +1,4 @@
+import { comboLayers, stcBand, hullColor, stcColor } from './trend.js'
 import { pluginCharts } from './plugins.js'
 import { countdown } from './countdown.js'
 import { studies, profile } from '../market/studies.js'
@@ -96,7 +97,7 @@ export function graph({
     colors = {},
     group = {},
     labels = {}
-  const sub = ['vol', 'macd', 'rsi', 'kdj', 'atr']
+  const sub = ['vol', 'macd', 'rsi', 'kdj', 'atr', 'stc']
   const visible = loadVisibility(visibilityKey)
   let symbol,
     frame,
@@ -140,6 +141,7 @@ export function graph({
     if (index) {
       const pane = chart.panes()[index]
       panes.push(pane)
+      if (k === 'stc') stcBand(pane, series.stc)
       pane.setStretchFactor(k === 'vol' ? 16 : 20)
       const label = ['vol', 'macd'].includes(k)
         ? el(k)
@@ -154,7 +156,7 @@ export function graph({
   }
   function format(item, key) {
     if (key === 'volume') return
-    const p = ['rsi', 'kdj'].includes(group[key]) ? 2 : precision
+    const p = ['rsi', 'kdj', 'stc'].includes(group[key]) ? 2 : precision
     item.applyOptions({
       priceFormat: { type: 'price', precision: p, minMove: 10 ** -p },
     })
@@ -180,11 +182,15 @@ export function graph({
         series[key].applyOptions({
           visible: visible[k],
           color: colors[key],
-          lineWidth: opt.width,
+          lineWidth: key === 'dkxD' || key === 'dkxK' ? 2 : opt.width,
         })
         if (
           rows.size &&
-          (previous[k] !== visible[k] || key === 'volume' || key === 'macd')
+          (previous[k] !== visible[k] ||
+            k === 'combo' ||
+            k === 'stc' ||
+            key === 'volume' ||
+            key === 'macd')
         )
           series[key].setData(
             visible[k]
@@ -198,6 +204,13 @@ export function graph({
         item.label.hidden = !visible[k]
       }
     }
+    if (
+      rows.size &&
+      !mode &&
+      (previous.combo !== visible.combo || (visible.combo && changes.config))
+    )
+      candle.setData(Array.from(rows.values(), candlePoint))
+    if (!visible.stc) alertNode.hidden = true
     plugins.configure(visible.plugins)
     activeAverages = Object.keys(series).filter(
       (k) => enabled(k) && !sub.includes(group[k]),
@@ -218,14 +231,21 @@ export function graph({
     const cls = b.close >= b.open ? 'up' : 'down'
     const tag = (k) =>
       '<span style="color:' +
-      colors[k] +
+      (k === 'mhull' || k === 'shull'
+        ? hullColor(b, visible.config.combo)
+        : colors[k]) +
       '">' +
       (group[k]?.startsWith('ma') && group[k] !== 'macd'
         ? 'MA' + visible.config[group[k]].params[0]
         : k === 'ema' || k === 'vwap'
           ? labels[k]
-          : ({ upper: 'BOLL 上', mid: '中', lower: '下' }[k] ??
-            k.toUpperCase())) +
+          : ({
+              upper: 'BOLL 上',
+              mid: '中',
+              lower: '下',
+              dkxD: 'DKX D',
+              dkxK: 'DKX K',
+            }[k] ?? k.toUpperCase())) +
       ' ' +
       (['kdj', 'rsi'].includes(group[k])
         ? (b[k]?.toFixed(2) ?? '—')
@@ -278,9 +298,11 @@ export function graph({
           (key === 'kdj'
             ? studies[key][2].map(tag).join(' ')
             : '<span style="color:' +
-              colors[key] +
+              (key === 'stc' ? stcColor(b, visible.config.stc) : colors[key]) +
               '">' +
-              (key === 'rsi' ? (b[key]?.toFixed(2) ?? '—') : f(b[key])) +
+              (key === 'rsi' || key === 'stc'
+                ? (b[key]?.toFixed(2) ?? '—')
+                : f(b[key])) +
               '</span>')
   }
   let syncing = false
@@ -323,6 +345,30 @@ export function graph({
     if (p.getHTMLElement()) observer.observe(p.getHTMLElement())
   })
   const ts = chart.timeScale()
+  comboLayers(panes[0], ts, rows, visible, (p) =>
+    (mode ? line : candle).priceToCoordinate(p),
+  )
+  const alertNode = document.createElement('span')
+  alertNode.className = 'stcNotice'
+  alertNode.setAttribute('role', 'status')
+  alertNode.hidden = true
+  el('plot').append(alertNode)
+  let alerted, alertTimer
+  function notifySTC(b) {
+    if (!visible.stc || !b.stcAlert || b.time === alerted) return
+    alerted = b.time
+    alertNode.hidden = false
+    alertNode.style.color = visible.config.stc.colors[b.stcAlert > 0 ? 0 : 1]
+    alertNode.textContent =
+      symbol + ' · STC ' + (b.stcAlert > 0 ? 'Green' : 'Red')
+    clearTimeout(alertTimer)
+    alertTimer = setTimeout(() => (alertNode.hidden = true), 6000)
+  }
+  function candlePoint(b) {
+    if (!visible.combo || !b.utSignal) return b
+    const color = visible.config.combo.colors[b.utSignal > 0 ? 2 : 3]
+    return { ...b, color, wickColor: color }
+  }
   let levelPrices = []
   const timer = countdown(el('plot'), () => ({
     y: head ? (mode ? line : candle).priceToCoordinate(head.close) : null,
@@ -340,6 +386,9 @@ export function graph({
   }
   function pointFor(k, b) {
     const point = { time: b.time, value: b[k] }
+    if (k === 'mhull' || k === 'shull')
+      point.color = hullColor(b, visible.config.combo) + '80'
+    if (k === 'stc') point.color = stcColor(b, visible.config.stc)
     if (k === 'volume')
       point.color = visible.config.vol.colors[b.close >= b.open ? 0 : 1] + '9c'
     if (k === 'macd')
@@ -399,7 +448,8 @@ export function graph({
     const prevTime = head?.time
     const initial = !head
     const primary = mode ? line : candle
-    const pricePoint = (b) => (mode ? { time: b.time, value: b.close } : b)
+    const pricePoint = (b) =>
+      mode ? { time: b.time, value: b.close } : candlePoint(b)
     if (full) {
       rows.clear()
       pointTimes.length = 0
@@ -413,18 +463,26 @@ export function graph({
     for (const b of data) {
       if (!full) {
         const old = head?.time === b.time ? head : null
+        notifySTC(b)
         const priceChanged = !old || old.close !== b.close
         if (
           priceChanged ||
           (!mode &&
-            (old.open !== b.open || old.low !== b.low || old.high !== b.high))
+            (old.utSignal !== b.utSignal ||
+              old.open !== b.open ||
+              old.low !== b.low ||
+              old.high !== b.high))
         )
           primary.update(pricePoint(b))
         const flip = old && old.close >= old.open !== b.close >= b.open
         for (const [k, s] of Object.entries(series)) {
           if (
             enabled(k) &&
-            (!old || b[k] !== old[k] || (k === 'volume' && flip))
+            (!old ||
+              b[k] !== old[k] ||
+              (k === 'stc' && b.stcUp !== old.stcUp) ||
+              (k === 'shull' && b.mhull !== old.mhull) ||
+              (k === 'volume' && flip))
           )
             s.update(pointFor(k, b))
         }
@@ -435,6 +493,8 @@ export function graph({
     }
     if (!head) {
       // A point feed sends an empty snapshot before re-anchoring.
+      alerted = undefined
+      alertNode.hidden = true
       plugins.clear()
       for (const { label } of extra.values()) label.textContent = ''
       el('loading').hidden = false
@@ -733,6 +793,8 @@ export function graph({
       select(0)
       head = hover = null
       rows.clear()
+      alerted = undefined
+      alertNode.hidden = true
       plugins.clear()
       pointTimes.length = 0
       for (const item of [candle, line, ...Object.values(series)]) {
@@ -754,7 +816,7 @@ export function graph({
       const next = mode ? line : candle
       next.setData(
         Array.from(rows.values(), (b) =>
-          mode ? { time: b.time, value: b.close } : b,
+          mode ? { time: b.time, value: b.close } : candlePoint(b),
         ),
       )
       ;(mode ? candle : line).setData([])

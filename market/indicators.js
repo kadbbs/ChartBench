@@ -1,3 +1,4 @@
+import { combined, schaff } from './trend.js'
 // The previous closed candle is the seed for every revision of the open candle.
 export class Series {
   rows = []
@@ -99,6 +100,8 @@ export class Series {
       if (rows.length >= n - 1 && state.volume > 0)
         out.vwap = state.value / state.volume
     }
+    if (p.combo) combined(rows, state, p.combo)
+    if (p.stc) schaff(rows, state, p.stc)
     rows.push(state)
     if (rows.length > 600) rows.shift()
     return out

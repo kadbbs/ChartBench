@@ -1,3 +1,4 @@
+import { trendControls } from './trend.js'
 import { normalizePlugins } from './plugins.js'
 import { pluginEditor } from './plugin-editor.js'
 import { studies, settingsFor } from '../market/studies.js'
@@ -148,8 +149,12 @@ export function indicatorPanel(container, chart, settings = false) {
     node(label, 'span', studies[k]?.[0] ?? '网格')
     if (k === 'grid') continue
     const opt = structuredClone(chart.visible.config[k])
-    const fields = node(row, 'div')
     const set = () => update({ config: { ...chart.visible.config, [k]: opt } })
+    if (k === 'combo' || k === 'stc') {
+      trendControls(row, k, opt, node, set, notice)
+      continue
+    }
+    const fields = node(row, 'div')
     const params = {
       boll: ['周期', '标准差倍数'],
       kdj: ['周期', 'K 平滑', 'D 平滑'],

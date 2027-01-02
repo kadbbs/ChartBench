@@ -570,6 +570,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       const config = { ...p.chart.visible.config }
       const prev = config[key]
       config[key] = {
+        ...prev,
         params: params ?? prev.params,
         colors: colors ?? prev.colors,
         width: width ?? prev.width,

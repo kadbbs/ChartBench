@@ -90,7 +90,7 @@ export function registerCharts(access, hub, dispatch) {
       ...target,
       key: z.enum(Object.keys(studies)),
       enabled: z.boolean(),
-      params: z.array(z.number()).max(3).optional(),
+      params: z.array(z.number()).max(6).optional(),
       colors: z.array(color).max(4).optional(),
       width: z.int().min(1).max(4).optional(),
     },
