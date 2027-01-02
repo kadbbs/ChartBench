@@ -237,6 +237,7 @@ export class Engine extends EventEmitter {
         m.trades = []
         for (const g of m.groups.values()) {
           if (g.points) {
+            if (g.resident) continue
             g.points = new PointBars(points(g.frame))
             g.series = new Series()
             this.emit('snapshot', g.id, g.frame, [])
@@ -334,7 +335,7 @@ export class Engine extends EventEmitter {
       if (released) return
       released = true
       if (g) {
-        if (--g.refs === 0 && !g.pinned && !this.disposed)
+        if (--g.refs === 0 && !g.pinned && !g.resident && !this.disposed)
           g.expire = setTimeout(() => {
             g.expired = true
             clearTimeout(g.retry)

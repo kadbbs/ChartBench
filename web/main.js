@@ -138,10 +138,14 @@ async function run() {
   const initial = tq
     ? symbols.find((k) => assets[k].symbol === requestedSymbol)
     : localStorage.getItem('lastPublicInstrument')
+  const savedPoint = !tq && localStorage.getItem('lastPublicPoint')
   let symbol = symbols.includes(initial) ? initial : symbols[0],
-    frame = assets[symbol].frames.includes('1H')
-      ? '1H'
-      : assets[symbol].frames[0],
+    frame =
+      points(savedPoint) && acceptsFrame(assets[symbol], savedPoint)
+        ? savedPoint
+        : assets[symbol].frames.includes('1H')
+          ? '1H'
+          : assets[symbol].frames[0],
     socket,
     book,
     trades = [],
@@ -398,7 +402,11 @@ async function run() {
     $(frame)?.classList.remove('active')
     symbol = s
     frame = f
-    if (!tq) localStorage.setItem('lastPublicInstrument', s)
+    if (!tq) {
+      localStorage.setItem('lastPublicInstrument', s)
+      if (points(f)) localStorage.setItem('lastPublicPoint', f)
+      else localStorage.removeItem('lastPublicPoint')
+    }
     market.value = a.feed
     if (!stars.has(s)) favorites = false
     list()
@@ -517,6 +525,14 @@ async function run() {
     ws.onclose = (event) => {
       if (socket !== ws) return
       status(false)
+      if (event.code === 4429) {
+        localStorage.removeItem('lastPublicPoint')
+        $('state').textContent = '点数订阅已满'
+        $('loading').textContent =
+          '服务器常驻点数图已达上限，请选择已有点数或时间周期'
+        $('loading').hidden = false
+        return
+      }
       if (event.code === 4401) {
         if (!changingSession) location.replace('/')
         return

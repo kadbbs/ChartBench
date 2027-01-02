@@ -1,3 +1,5 @@
+import { PointStore } from './market/point-store.js'
+import { points, acceptsFrame } from './market/frames.js'
 import http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
@@ -18,6 +20,13 @@ for (const config of sources()) {
     hubs.set(id, hub)
   }
 }
+const pointStore = new PointStore(
+  hubs,
+  process.env.POINT_DIR || '.pulse-points',
+  Number(process.env.POINT_LIMIT || 32),
+)
+await pointStore.restore()
+const saveTimer = setInterval(() => pointStore.flush(), 15000)
 const files = new Map()
 for (const [path, file, type] of [
   ['/', 'web/index.html', 'text/html'],
@@ -74,9 +83,17 @@ wss.on('connection', (ws, req) => {
   const query = new URL(req.url, 'http://localhost').searchParams
   if (query.get('symbol')?.startsWith('TQ:'))
     return sessions.join(ws, req, query.get('symbol'), query.get('frame'))
-  const hub = hubs.get(query.get('symbol'))
+  const id = query.get('symbol'),
+    frame = query.get('frame')
+  const hub = hubs.get(id)
   if (!hub) return ws.close(1008)
-  hub.join(ws, query.get('symbol'), query.get('frame'))
+  if (
+    points(frame) &&
+    acceptsFrame(publicAssets.get(id), frame) &&
+    !pointStore.ensure(id, frame)
+  )
+    return ws.close(4429, 'Point limit reached')
+  hub.join(ws, id, frame)
 })
 setInterval(() => {
   for (const ws of wss.clients) {
@@ -92,3 +109,16 @@ server.listen(
   process.env.HOST || '127.0.0.1',
   () => console.log('Market server', server.address()),
 )
+
+let shuttingDown = false
+async function shutdown() {
+  if (shuttingDown) return
+  shuttingDown = true
+  clearInterval(saveTimer)
+  server.close()
+  for (const client of wss.clients) client.terminate()
+  await pointStore.flush()
+  process.exit(0)
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
