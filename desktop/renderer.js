@@ -1,3 +1,4 @@
+import { aiPanel } from './ai.js'
 import { positionBar } from './position-bar.js'
 import { reviewPanel } from './review-ui.js'
 import { shortcuts } from './shortcuts.js'
@@ -6,6 +7,7 @@ import { guardPanel } from './guard-ui.js'
 import { workspace, observer } from './workspace.js'
 const $ = (id) => document.getElementById(id)
 const api = window.pulse
+if (!observer) aiPanel(api)
 document.body.classList.toggle('observer', observer)
 if (observer) document.title = 'Pulse · 只读观察窗口'
 const chart = workspace({
@@ -1727,6 +1729,7 @@ async function start() {
   choose()
   if (!observer && localStorage.getItem('trade.locked') === 'true')
     await lockTrading(true)
+  api.onChart((action, args) => chart.command(action, args))
   document.body.inert = false
 }
 start()

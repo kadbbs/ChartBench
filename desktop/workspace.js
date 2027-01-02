@@ -1,11 +1,17 @@
-import { seconds as durations } from '../market/frames.js'
+import { pointControl } from '../web/point-frame.js'
+import { seconds as durations, points, acceptsFrame } from '../market/frames.js'
 import { lineControls } from './line-controls.js'
+import { aiLayer } from './ai-layer.js'
 import { graph } from '../web/chart.js'
 
 const $ = (id) => document.getElementById(id)
 const counts = { one: 1, pair: 2, stack: 2, three: 3, quad: 4 }
 const label = (f) =>
-  f === '1Dutc' ? '1日' : f.replace('m', '分').replace('H', '小时')
+  points(f)
+    ? points(f) + '点'
+    : f === '1Dutc'
+      ? '1日'
+      : f.replace('m', '分').replace('H', '小时')
 const slot = new URLSearchParams(location.search).get('monitor')
 export const observer = !!slot
 const key = 'desk.v1.' + (slot || 'primary')
@@ -88,7 +94,9 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     }
   }
   const frames = ['1H', '15m', '5m', '1m'].map((f, i) =>
-    Object.hasOwn(durations, saved?.frames?.[i]) ? saved.frames[i] : f,
+    Object.hasOwn(durations, saved?.frames?.[i]) || points(saved?.frames?.[i])
+      ? saved.frames[i]
+      : f,
   )
   const active = () => panes[selected]
   const views = () => panes.slice(0, counts[layout])
@@ -160,7 +168,11 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
         if (!p || p.plot.hidden) return
         const seconds = durations[p.frame]
         p.chart.followCursor(
-          value ? Math.floor(value / seconds) * seconds : null,
+          value
+            ? seconds
+              ? Math.floor(value / seconds) * seconds
+              : value
+            : null,
         )
       }
       if (type === 'symbol' && ids[j] !== value && instrument(value)) {
@@ -170,7 +182,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       if (
         type === 'frame' &&
         frames[j] !== value &&
-        Object.hasOwn(durations, value)
+        (Object.hasOwn(durations, value) || points(value))
       ) {
         frames[j] = value
         changed = true
@@ -319,7 +331,7 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       if (i) node.removeAttribute('id')
     }
     plot.dataset.index = i
-    const pane = { plot, tools, elements }
+    const pane = { plot, tools, elements, layer: aiLayer(plot) }
     panes.push(pane)
     if (!observer)
       pane.controls = lineControls(pane, (...args) => {
@@ -362,6 +374,13 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     if (ids[i] !== asset.id) sync()
     else display()
   }
+  function setFrame(f) {
+    if (locked() || frames[selected] === f) return
+    frames[selected] = f
+    linked('frame', f)
+    sync()
+  }
+  let updatePoint
   function display() {
     size()
     grid.dataset.layout = expanded ? 'one' : layout
@@ -375,6 +394,8 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     $('kind').textContent = active().chart.isLine ? '切换 K 线' : '切换折线'
     for (const b of $('frames').children)
       b.classList.toggle('active', b.value === frames[selected])
+    updatePoint ??= pointControl($('frames'), setFrame)
+    updatePoint(instrument(ids[selected]), frames[selected])
     $('group').value = group[selected]
     $('group').style.color =
       { red: '#ff808a', blue: '#90baff', green: '#46dbaf' }[group[selected]] ||
@@ -404,8 +425,9 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
         p.id = null
         continue
       }
-      const f = frames[i]
       const item = instrument(ids[i])
+      if (points(frames[i]) && !acceptsFrame(item, frames[i])) frames[i] = '1H'
+      const f = frames[i]
       if (p.id === item.id && p.frame === f) continue
       p.pendingLocation = null
       p.queue = null
@@ -414,9 +436,10 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
       p.precision = item.precision
       p.plot.dataset.symbol = item.id
       p.plot.dataset.frame = f
-      p.chart.change(item.symbol, label(f), item.precision, durations[f])
+      p.chart.change(item.symbol, label(f), item.precision, durations[f] ?? 0)
       if (p.id === historyId) p.chart.setFills(history)
       loadShapes(p, i)
+      p.layer.select(p.id, p.frame, p.chart)
     }
     pending.clear()
     display()
@@ -479,16 +502,107 @@ export function workspace({ focus, subscribe, locked, instrument, dispatch }) {
     }
     pending.clear()
   }
+  function describe() {
+    return {
+      window: Number(slot),
+      layout,
+      selected: selected + 1,
+      expanded,
+      panes: views().map((p, i) => ({
+        pane: i + 1,
+        id: p.id,
+        frame: p.frame,
+        ready: p.chart.ready,
+        hidden: p.plot.hidden,
+        indicators: Object.fromEntries(
+          Object.entries(p.chart.visible.config).filter(
+            ([k]) => p.chart.visible[k],
+          ),
+        ),
+        layer: p.layer.state(),
+      })),
+    }
+  }
+  function command(action, args) {
+    if (action === 'state') return { data: describe() }
+    const i = args.pane === undefined ? selected : args.pane - 1
+    const p = views()[i]
+    if (!p) return { error: 'PANE_NOT_FOUND' }
+    if (action === 'screenshot') {
+      if (
+        document.hidden ||
+        p.plot.hidden ||
+        !p.chart.ready ||
+        !p.plot.clientWidth
+      )
+        return { error: 'CHART_NOT_READY' }
+      return {
+        data: {
+          window: Number(slot),
+          pane: i + 1,
+          id: p.id,
+          frame: p.frame,
+          png: p.layer.screenshot(),
+        },
+      }
+    }
+    if (
+      locked() ||
+      active().chart.drawing ||
+      document.activeElement?.matches('input,textarea,[contenteditable=true]')
+    )
+      return { error: 'CHART_BUSY' }
+    if (action === 'set_layout') {
+      layout = args.layout
+      expanded = false
+      if (selected >= counts[layout]) selected = 0
+      args.panes?.forEach((item, index) => {
+        ids[index] = item.id
+        frames[index] = item.frame
+      })
+      sync()
+    } else if (action === 'open' || action === 'set_timeframe') {
+      if (args.id) ids[i] = args.id
+      if (args.frame) frames[i] = args.frame
+      sync()
+    } else if (action === 'set_indicator') {
+      const { key, enabled, params, colors, width } = args
+      const config = { ...p.chart.visible.config }
+      const prev = config[key]
+      config[key] = {
+        params: params ?? prev.params,
+        colors: colors ?? prev.colors,
+        width: width ?? prev.width,
+      }
+      const before = p.chart.profile()
+      p.chart.setVisibility({ [key]: enabled, config })
+      save(p.chart.visibilityKey || 'chart.visibility.v1', p.chart.visible)
+      if (before !== p.chart.profile()) p.chart.onStudies()
+      else remember()
+    } else if (
+      [
+        'draw_line',
+        'draw_zone',
+        'add_marker',
+        'set_layer',
+        'clear_drawings',
+      ].includes(action)
+    ) {
+      if (
+        action !== 'set_layer' &&
+        (p.id !== args.id || p.frame !== args.frame)
+      )
+        return { error: 'CHART_CHANGED' }
+      return p.layer.command(action, args)
+    } else return { error: 'UNKNOWN_CHART_ACTION' }
+    return { data: describe() }
+  }
   return {
+    command,
     active,
     sync,
     initialId: saved?.id || (observer ? read('desk.v1.primary')?.id : null),
-    setFrame(f) {
-      if (locked() || frames[selected] === f) return
-      frames[selected] = f
-      linked('frame', f)
-      sync()
-    },
+    setFrame,
     receive(id, frame, d) {
       const profile = d.profile || ''
       const route = id + ':' + frame + profile

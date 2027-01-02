@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Trading, closeFraction, estimates } from '../desktop/trading.js'
+import { Trading, closeFraction, estimates } from '../core/trading.js'
 
 const market = { symbol: 'BTCUSDT', category: 'USDT-FUTURES' }
 const spec = {

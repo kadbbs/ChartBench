@@ -211,3 +211,13 @@ export async function review(
     month,
   }
 }
+
+export async function readReview(account, market, month, active) {
+  if (account.reviewing) throw Error('成交记录正在加载')
+  account.reviewing = true
+  try {
+    return await review(account, market, month, active)
+  } finally {
+    account.reviewing = false
+  }
+}

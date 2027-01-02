@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { WebSocketServer } from 'ws'
+import { PointBars } from '../market/points.js'
 import { Series } from '../market/indicators.js'
 await import('../scripts/build-web.js')
 const asset = {
@@ -17,7 +18,7 @@ const asset = {
   precision: 2,
   label: 'Fixture',
   frames: ['1H'],
-  channels: [],
+  channels: ['trade'],
 }
 const series = new Series()
 const bars = Array.from({ length: 100 }, (_, i) =>
@@ -57,7 +58,32 @@ const server = http.createServer(async (req, res) => {
   res.end(await readFile(file))
 })
 const ws = new WebSocketServer({ server })
-ws.on('connection', (client) => {
+const points = new PointBars(50)
+const pointRows = new Map()
+const pointSeries = new Series()
+for (const [ts, price] of [
+  [1700000000000, 1000],
+  [1700000000123, 1120],
+]) {
+  points.push({ ts, price }, (bar) =>
+    pointRows.set(bar.time, pointSeries.update(bar)),
+  )
+}
+const pointBars = [...pointRows.values()]
+async function selectPoints(page) {
+  await page.click('#pointFrame')
+  await page.getByLabel('每根点数').fill('50')
+  await page.click('.pointSettings button[type=submit]')
+}
+let pointClient
+ws.on('connection', (client, req) => {
+  if (
+    new URL(req.url, 'http://localhost').searchParams.get('frame') === 'P50'
+  ) {
+    pointClient = client
+    client.send(JSON.stringify({ online: true, bars: pointBars }))
+    return
+  }
   client.send(
     JSON.stringify({
       online: true,
@@ -135,7 +161,39 @@ try {
     () => window.pluginReplies.at(-1)?.points?.at(-1)?.values.dif === 201,
   )
   assert.equal(await page.locator('.pluginStatus').textContent(), '')
-  await page.locator('.pluginTabs').scrollIntoViewIfNeeded()
+  await page
+    .locator('.pluginCode')
+    .fill(
+      'return {calculate({bar,state}){state.n=(state.n??0)+1;return {dif:bar.close,signal:state.n,histogram:null}}}',
+    )
+  await page.click('.pluginApply')
+  await page.click('#close')
+  await selectPoints(page)
+  await page.waitForFunction(
+    () => window.pluginReplies.at(-1)?.points?.at(-1)?.values.dif === 1120,
+  )
+  assert.equal(
+    await page.evaluate(
+      () => window.pluginReplies.at(-1).points.at(-1).values.signal,
+    ),
+    3,
+  )
+  pointClient.send(JSON.stringify({ bars: [] }))
+  await page.getByText('等待实时成交…', { exact: true }).waitFor()
+  pointClient.send(
+    JSON.stringify({
+      patch: [{ ...pointBars[0], time: 1700000002, close: 1020 }],
+    }),
+  )
+  await page.waitForFunction(
+    () => window.pluginReplies.at(-1)?.points?.at(-1)?.values.dif === 1020,
+  )
+  assert.equal(
+    await page.evaluate(
+      () => window.pluginReplies.at(-1).points.at(-1).values.signal,
+    ),
+    1,
+  )
 
   await page.reload()
   await page.waitForSelector('#legend b')
@@ -151,10 +209,12 @@ try {
   local.on('pageerror', (e) => errors.push(e.message))
   local.setDefaultTimeout(6000)
   await local.addInitScript(
-    ({ bars, asset }) => {
+    ({ bars, asset, pointBars }) => {
       if (window !== top) return
       let listener
       window.pulse = {
+        aiChanged() {},
+        onChart() {},
         instruments: async () => [
           {
             ...asset,
@@ -173,7 +233,12 @@ try {
               rev,
               frame,
               JSON.stringify({
-                bars: frame === '5m' ? bars.slice(-1) : bars,
+                bars:
+                  frame === 'P50'
+                    ? pointBars
+                    : frame === '5m'
+                      ? bars.slice(-1)
+                      : bars,
                 online: true,
               }),
               id,
@@ -181,7 +246,7 @@ try {
         },
       }
     },
-    { bars, asset },
+    { bars, asset, pointBars },
   )
   await local.goto(pathToFileURL(resolve('dist/desktop/index.html')).href)
   await local.waitForSelector('#legend b')
@@ -204,6 +269,13 @@ try {
   await local.click('.pluginTabs button:last-child')
   await local
     .getByText('dif 1 · signal 0 · histogram 0', { exact: true })
+    .waitFor()
+  await local.click('#indClose')
+  await selectPoints(local)
+  await local.click('#ind')
+  await local.click('.pluginTabs button:last-child')
+  await local
+    .getByText('dif 3 · signal 0 · histogram 0', { exact: true })
     .waitFor()
   await local.close()
   assert.deepEqual(errors, [])

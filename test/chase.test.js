@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Chase } from '../desktop/chase.js'
+import { Chase } from '../core/chase.js'
 
 const market = { symbol: 'ETHUSDT', category: 'USDT-FUTURES' }
 const input = {

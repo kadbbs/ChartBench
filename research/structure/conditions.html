@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse · 第二次测试前高或前低，何时入场？</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d141e;color:#eef3fb;font:15px/1.7 system-ui;font-variant-numeric:tabular-nums}main{max-width:1180px;margin:auto;padding:30px 18px 70px}p,small,li{color:#a7bacf}h1{font-size:clamp(23px,3vw,34px);line-height:1.3;margin:10px 0}h2{font-size:19px;margin-top:30px}section{background:#151f2c;padding:16px;border:1px solid #29394c;border-radius:12px;margin:12px 0}.scroll{overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:14px;white-space:nowrap}td,th{padding:9px;text-align:right;border-bottom:1px solid #29394c}td:first-child,th:first-child{text-align:left}th{color:#9daec6;font-weight:500}tr:hover{background:#1b2b40}.up{color:#50d9b2}.down{color:#ff8792}b,strong{color:#91bdff}select{font:inherit;border:1px solid #3e5675;border-radius:6px;color:white;background:#20354e;padding:6px 12px;margin:4px}svg{display:block;width:100%;min-width:700px}p{margin:8px 0}
+</style><main><b>PULSE　 /　 BTCUSDT · ETHUSDT　 /　 Bitget 永续</b>
+<h1>第二次测试前高或前低，何时入场？</h1>
+<p>只比较 M 顶与 W 底。15m 形态要求 4H、1H 同向，1H 形态由 4H 定方向。每组本金 10,000 USDT，单笔名义金额约 1,000 USDT，各自独立回测。</p>
+<h2>01　固定规则，跨两段行情复测</h2>
+<p>最近 183 天为 2026 年 7 月 1 日至 12 月 31 日。此前 183 天为 2025 年 12 月 30 日至 2026 年 7 月 1 日。均按北京时间 13:00 切分，左闭右开。</p>
+<section><select id="tf"><option value="15">15 分钟形态</option><option value="60">1 小时形态</option></select><select id="slot"></select><select id="view"><option value="0">M 顶与 W 底</option><option value="-1">只做 M 顶</option><option value="1">只做 W 底</option></select>
+<div id="compare" class="scroll"></div><p>中间各列单位为 USDT。最近与此前分别独立开仓，边界处平仓。两个单方向版本均独立重跑，可能出现不同的入场次数。扣除手续费、滑点和可查资金费。</p></section>
+<h2>02　细分表现</h2><section>
+<select id="period"><option value="0">最近 183 天</option><option value="1">此前 183 天</option></select>
+<div id="detail" class="scroll"></div><p>前后段按 10 月 1 日或 4 月 1 日零点的盯市权益切分。以下时机对照沿用上方选择的形态周期。</p><div id="timing" class="scroll"></div>
+<p>延迟入场前若价格触及止损或第一目标则放弃，不事后挑选最佳价格。高滑点组仅将市价不利滑点从 0.01% 提高到 0.03%。</p></section>
+<h2>03　9 月 11 日 BTC 15 分钟案例</h2><section>
+<div class="scroll"><svg id="case" viewBox="0 0 1000 300"></svg></div>
+<p>只要求进入区域，01:15 那根 K 线已经合格，01:30 模拟入场后先止损，整笔 <span class="down">−3.43 USDT</span>。要求刺破收回或长上影线，则等到 01:45 入场，第一目标减半后余仓在保本位退出，整笔 <span class="up">+2.51 USDT</span>。两条路径互斥。</p></section>
+<h2>04　试验规则与局限</h2>
+<section><p>候选区域容差为形态周期 0.6 ATR，参考了已知案例。A 点和颈线要在候选 B 之前确认。每个条件独立寻找首个合格的 B，下一根形态 K 线内模拟入场；均按形态周期设止损和两档目标。</p>
+<ul><li>A 仅要求触及区域，仍须通过趋势、间隔与颈线深度检查。B 额外要求越过前高或前低，收盘回到内侧。</li><li>C 要求上影线或下影线至少占整根振幅 40%。D 按价格距离除以经历的 K 线数，第二次靠近极值的速度低于第一次。</li><li>E 要求接近更高一级周期中 A 出现前已确认的历史转折，回看 30 根，容差 0.3 倍高周期 ATR。R 是旧回收幅度门槛，只比较 M/W。组合须在同一根 B 上满足。</li></ul>
+<p>止损在双顶或双底外 0.25 ATR。颈线平一半，余仓止损移至入场价，远端再延伸 B 到颈线的距离。市价费率 0.06%，止盈限价 0.02%，假设触价成交。仅 2026 年 10 月 2 日 16:00 后有资金费率，其余缺失暂计零。5 分钟冲突再以 1 分钟复核，同分钟冲突按止损优先。</p>
+<p>此前区间为固定规则的历史复测，时间早于设计区间。多组比较可能偶然出现盈利，两个区间均不代表未来实盘。本报告没有使用模型视觉判断。</p></section></main>
+<script>
+const data=/*STATS*/,bars=/*BARS*/,$=id=>document.getElementById(id)
+const f=n=>n.toFixed(2),cash=n=>'<span class="'+(n<0?'down':'up')+'">'+f(n)+'</span>'
+function table(id,labels,rows){$(id).innerHTML='<table><tr>'+labels.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>'}
+function slots(){const step=+$('tf').value===15?5:15;$('slot').innerHTML=Array.from({length:+$('tf').value/step},(_,i)=>'<option value="'+i*step+'">'+(i?'延迟 '+i*step+' 分钟':'B 收盘后立即入场')+'</option>').join('');show()}
+function show(){const v='net',k='count',m=+$('tf').value,w=+$('period').value
+ const all=data.filter(r=>r.minutes===m&&r.direction===+$('view').value),base=all.filter(r=>r.delay===+$('slot').value&&r.slippage===.0001)
+ const name=r=>r.rule+'　'+r.label
+ table('compare',['入场条件','最近笔数','最近盈亏','最近每笔','此前笔数','此前盈亏','此前每笔'],base.filter(x=>!x.window).map(r=>{const a=base.find(x=>x.window===1&&x.rule===r.rule);return [name(r),r[k],cash(r[v]),r[k]?cash(r[v]/r[k]):'—',a[k],cash(a[v]),a[k]?cash(a[v]/a[k]):'—']}))
+ const group=base.filter(r=>r.window===w)
+ table('detail',['筛选条件','胜率','最大回撤','前段','后段','BTC','ETH','去掉最赚一笔'],group.map(r=>[name(r),f(r.win)+'%',f(r.dd)+'%',cash(r.first),cash(r.second),cash(r.btc),cash(r.eth),cash(r.ex_best)]))
+ const times=m===15?[0,5,10]:[0,15,30,45]
+ table('timing',['筛选条件',...times.map(n=>'延迟 '+n+' 分钟'),'立即 · 高滑点'],group.map(r=>[name(r),...all.filter(x=>x.rule===r.rule&&x.window===w).map(x=>cash(x.net))]))
+}
+$('tf').onchange=slots;$('slot').onchange=$('view').onchange=$('period').onchange=show;slots()
+let svg=''
+const y=p=>255-(p-76650)*.235,x=i=>34+i*33
+for(const price of [76800,77000,77200,77400,77600])svg+='<path stroke="#334359" d="M12 '+y(price)+' H935"/><text fill="#9eb1c8" x="940" y="'+(y(price)+5)+'">'+price+'</text>'
+bars.forEach(([o,h,l,c],i)=>{const a=x(i),color=c>o?'#42d7b2':'#ff7889';svg+='<path stroke="'+color+'" d="M'+a+' '+y(h)+' V'+y(l)+'"/><rect fill="'+color+'" x="'+(a-9)+'" y="'+y(Math.max(o,c))+'" width="18" height="'+Math.max(1,Math.abs(y(c)-y(o)))+'"/>';if(i%4===0)svg+='<text x="'+a+'" y="281" fill="#9caec6" text-anchor="middle">'+(21+i/4)%24+':00</text>'})
+for(const [i,t,a] of [[7,'A 77,400',77400],[14,'颈线 76,775.1',76775],[18,'B 77,520',77520]])svg+='<text x="'+x(i)+'" y="'+(y(a)+(i===14?24:-14))+'" fill="#ffce71" text-anchor="middle">'+t+'</text>'
+$('case').innerHTML=svg
+</script></html>

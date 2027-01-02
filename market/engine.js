@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events'
 import { Series, depth, spark } from './indicators.js'
 
-import { seconds } from './frames.js'
+import { PointBars } from './points.js'
+import { seconds, points, acceptsFrame } from './frames.js'
 export { seconds }
 
 // Each tick carries incremental base size, never a cumulative session total.
@@ -134,17 +135,33 @@ export class Engine extends EventEmitter {
   }
   group(id, frame, pinned = false) {
     const m = this.states.get(id)
-    if (!m?.feed.frames.includes(frame))
+    if (!acceptsFrame(this.instruments.get(id), frame))
       throw Error('Unknown instrument or frame')
     if (m.groups.has(frame)) return m.groups.get(frame)
     const g = { id, frame, m, pinned, queue: [], refs: 0, series: new Series() }
 
     m.groups.set(frame, g)
-    if (!m.feed.source.tickOnly) {
+    if (points(frame)) {
+      g.points = new PointBars(points(frame))
+      g.dropTrades = this.retain(id, 'trade')
+      this.updatePoints(g, m.trades, true)
+    } else if (!m.feed.source.tickOnly) {
       m.feed.control(m.symbol, frame, true)
       if (m.feed.source.history) this.load(g)
     }
     return g
+  }
+  updatePoints(g, trades, seed = false) {
+    for (const trade of [...trades].sort(
+      (a, b) =>
+        a.ts - b.ts ||
+        String(a.id).length - String(b.id).length ||
+        String(a.id).localeCompare(String(b.id)),
+    )) {
+      g.points.push(trade, (bar) =>
+        seed ? g.series.update(bar) : this.updateLive(g, bar),
+      )
+    }
   }
   async load(g) {
     const { m, frame, id } = g
@@ -216,9 +233,16 @@ export class Engine extends EventEmitter {
       return
     }
     if (kind === 'resync') {
-      if (feed.source.history && !feed.source.tickOnly)
-        for (const m of feed.states.values())
-          for (const g of m.groups.values()) this.load(g)
+      for (const m of feed.states.values()) {
+        m.trades = []
+        for (const g of m.groups.values()) {
+          if (g.points) {
+            g.points = new PointBars(points(g.frame))
+            g.series = new Series()
+            this.emit('snapshot', g.id, g.frame, [])
+          } else if (feed.source.history && !feed.source.tickOnly) this.load(g)
+        }
+      }
       return
     }
     const m = feed.states.get(symbol)
@@ -254,6 +278,8 @@ export class Engine extends EventEmitter {
       m.book = depth(value)
       this.emit('book', id, m.book)
     } else if (kind === 'trade') {
+      for (const g of m.groups.values())
+        if (g.points) this.updatePoints(g, value)
       m.trades = [...value, ...m.trades]
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 24)
@@ -291,7 +317,7 @@ export class Engine extends EventEmitter {
   retain(id, kind) {
     const m = this.states.get(id)
     if (!m) throw Error('Unknown instrument')
-    const isBar = m.feed.frames.includes(kind)
+    const isBar = acceptsFrame(this.instruments.get(id), kind)
     const g = isBar ? this.group(id, kind) : null
     if (g) {
       clearTimeout(g.expire)
@@ -312,7 +338,9 @@ export class Engine extends EventEmitter {
           g.expire = setTimeout(() => {
             g.expired = true
             clearTimeout(g.retry)
-            if (!m.feed.source.tickOnly) m.feed.control(m.symbol, kind, false)
+            if (g.dropTrades) g.dropTrades()
+            else if (!m.feed.source.tickOnly)
+              m.feed.control(m.symbol, kind, false)
             m.groups.delete(kind)
           }, 30000).unref()
       } else {

@@ -1,0 +1,75 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pulse · 趋势位移复盘</title>
+<style>
+*{box-sizing:border-box}body{background:#0b111c;color:#e3edf8;font:14px/1.65 system-ui;margin:auto;max-width:1180px;padding:3vw}section{border:1px solid #25334b;background:#101b2c;padding:18px;border-radius:12px;margin:16px 0;overflow:auto}
+small,p{color:#a7bad1}small{letter-spacing:2px;color:#65d5ca}h1,h2{margin:4px 0 12px}h2{font-size:17px}select{border:1px solid #35445a;background:#162337;color:inherit;padding:9px;border-radius:6px;max-width:100%;margin-bottom:5px}
+table{width:100%;white-space:nowrap;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #243246;padding:7px}td:first-child,th:first-child{text-align:left}th{color:#99aec8;font-weight:400}.pos{color:#43d5af}.neg{color:#ff858e}svg{display:block;width:100%;min-width:630px}p{margin:8px 0}strong{color:#eaf1ff}
+</style>
+<small>PULSE　 /　BITGET USDT PERPETUAL</small>
+<h1>大趋势走出来时，仓位在哪里？</h1>
+<select id="win"><option value="recent">近 183 天 · 截至 2026-12-31 13:00</option><option value="prior">前 183 天 · 截至 2026-07-01 13:00</option></select>
+<select id="tf"><option value="60">4H → 1H</option><option value="15">4H + 1H → 15m</option></select>
+<select id="rule"><option value="all">四形态 · 含底底高和顶顶低</option><option value="R">M / W · 收回 0.5 ATR</option><option value="A">M / W · 靠近前高低</option><option value="CD">M / W · 长影线与减速</option></select>
+<section><h2>原规则 · 4H 趋势段</h2><div id="summary"></div>
+<p>各段按自身起点折算顺向涨跌，空头下跌计正。仅事后筛选顺向 ≥ 3% 的区间做归因，首尾按样本截断。各项按百分点相加，持仓按减半加权，不代表账户收益。</p></section>
+<select id="episode"></select> <select id="mode"></select>
+<section><h2 id="heading"></h2><div id="chart"></div>
+<p>蓝线为 5 分钟开盘价，青色为同向持仓，减半后变浅。圆点入场，黄色菱形减仓，粉色方块离场。悬停标记可看价格。北京时间。</p>
+<div id="ledger"></div><p>仅列与该段重叠的同向交易，净盈亏按整笔计算，可能跨段。成交时间按模拟所用 K 线起点记录。</p></section>
+<section><h2>全部交易 · 退出方式对照</h2><div id="comparison"></div>
+<p>原规则在颈线减半、移保本，余仓在第二目标退出。跟随 4H 时取消第二目标，减半组从减半后、全仓组从入场起检查方向。4H 转中性或反向时按下一可用开盘价退出。持仓期间同品种不重复入场。剔除最佳单只作敏感性分析。</p>
+<p>起始 10,000 USDT，每笔名义约 1,000 USDT。含模拟手续费与滑点，2026-10-02 16:00 前资金费缺失暂计零。回撤按 5 分钟收盘权益计算。</p></section>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id), f=n=>n.toFixed(2), color=n=>'<span class="'+(n<0?'neg':'pos')+'">'+f(n)+'</span>'
+const table=(heads,rows)=>'<table><tr>'+heads.split(' ').map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</table>'
+const time=s=>Date.parse(s.replace(' ','T')+':00+08:00')/1000
+let d,groups,orders
+function refresh(){
+ const filter=x=>x.minutes==$('tf').value&&x.rule==$('rule').value
+ d=data[$('win').value]
+ groups=d.regimes.filter(filter).sort((a,b)=>b.move-a.move)
+ orders=d['exit-trades'].filter(filter)
+ const big=groups.filter(g=>g.move>=3), sum=k=>big.reduce((a,g)=>a+g[k],0)
+ $('summary').innerHTML='<p>共 '+groups.length+' 段，其中 '+groups.filter(g=>g.move>0).length+' 段结束时仍顺向。'+big.length+' 段顺向 ≥ 3%，持仓覆盖净位移的 <strong>'+f(100*sum('held')/sum('move'))+'%</strong>。</p>'+table('总位移 持仓贡献 两笔之间 首笔之前 末笔之后 减掉的半仓 全段无同向仓',[['move','held','between','before','after','released','none'].map(k=>color(sum(k)))])
+ const cases=d.exits.filter(filter)
+ $('comparison').innerHTML=table('退出规则 笔数 净盈亏 USDT 最大回撤 剔除最佳单',cases.map(v=>[v.mode,v.count,color(v.net),f(v.dd)+'%',color(v.ex_best)]))
+ if(!$('mode').options.length)cases.forEach(v=>$('mode').add(new Option(v.mode)))
+ const old=$('episode').value||'BTCUSDT2026-08-18 20:00'
+ $('episode').innerHTML=''
+ groups.forEach(g=>$('episode').add(new Option(g.symbol+' · '+g.start+' · '+g.side+' '+f(g.move)+'%',g.symbol+g.start)))
+ if(groups.some(g=>g.symbol+g.start===old))$('episode').value=old
+ draw()
+}
+function draw(){
+ const g=groups[$('episode').selectedIndex], tracks=orders.filter(t=>t.mode===$('mode').value&&t.symbol===g.symbol&&t.side===g.side&&t.opened<g.end&&t.closed>=g.start)
+ const [origin,prices]=d[g.symbol], a=time(g.start), b=time(g.end), points=prices.slice((a-origin)/300,(b-origin)/300+1)
+ const scale=points.slice()
+ for(const t of tracks){
+ if(t.opened>=g.start)scale.push(t.entry)
+ if(t.closed<=g.end)scale.push(t.exit)
+ if(t.tp1_time>=g.start&&t.tp1_time<=g.end)scale.push(t.tp1)
+ }
+ const low=Math.min(...scale),high=Math.max(...scale)
+ const x=t=>10+930*(t-a)/(b-a), y=p=>255-225*(p-low)/(high-low||1)
+ let svg='<svg viewBox="0 0 1040 300">'
+ for(let i=0;i<5;i++){
+ const v=low+(high-low)*i/4
+ svg+='<path stroke="#304058" d="M10 '+y(v)+'h930"/><text fill="#9eb1c8" x="950" y="'+(5+y(v))+'">'+f(v)+'</text>'
+ }
+ let markers=''
+ for(const t of tracks){
+ const l=Math.max(a,time(t.opened)),r=Math.min(b,time(t.closed)),h=t.tp1_time?time(t.tp1_time):Infinity
+ const shade=(s,e,alpha)=>'<rect x="'+x(s)+'" width="'+Math.max(0,x(e)-x(s))+'" y="12" height="254" fill="#33ddaf" opacity="'+alpha+'"/>'
+ svg+=shade(l,Math.min(h,r),.22)+(h<=r?shade(Math.max(l,h),r,.1):'')
+ for(const [stamp,price,mark] of [[t.opened,t.entry,'<circle r="5" fill="#3be5b9"/>'],[t.tp1_time,t.tp1,'<path d="M0 -6L6 0L0 6L-6 0Z" fill="#ffce6f"/>'],[t.closed,t.exit,'<rect x="-4" y="-4" width="8" height="8" fill="#ff8798"/>']]){
+ if(stamp&&stamp>=g.start&&stamp<=g.end)markers+='<g transform="translate('+x(time(stamp))+' '+y(price)+')"><title>'+stamp+' · '+price+'</title>'+mark+'</g>'
+ }
+ }
+ $('chart').innerHTML=svg+'<polyline stroke="#74adff" stroke-width="1.6" fill="none" points="'+points.map((v,i)=>x(a+i*300)+','+y(v)).join(' ')+'"/>'+markers+'<text x="10" y="291" fill="#adc4df">'+g.start+'</text><text x="940" text-anchor="end" y="291" fill="#adc4df">'+g.end+'</text></svg>'
+ $('heading').innerHTML=g.symbol+' · '+g.side+' · 顺向位移 '+color(g.move)+'%　同向交易净额 '+color(tracks.reduce((n,t)=>n+t.net,0))+' USDT'
+ $('ledger').innerHTML=tracks.length?table('形态 入场 成交价 减半价 离场 成交价 原因 净盈亏',tracks.map(t=>[t.pattern,t.opened.slice(5),t.entry,t.tp1_time?t.tp1:'—',t.closed.slice(5),t.exit,t.reason,color(t.net)])):'本段没有同向持仓'
+}
+for(const id of ['tf','rule','win'])$(id).onchange=refresh
+$('episode').onchange=$('mode').onchange=draw
+refresh()
+</script></html>
