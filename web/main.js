@@ -1,4 +1,4 @@
-import { pointControl } from './point-frame.js'
+import { pointControl } from './point-panel.js'
 import { seconds, points, acceptsFrame } from '../market/frames.js'
 import { indicatorPanel } from './indicators.js'
 import btc from 'cryptocurrency-icons/svg/color/btc.svg'
@@ -383,7 +383,9 @@ async function run() {
     button.onclick = () => connect(symbol, f)
     $('frames').append(button)
   }
-  const updatePoint = pointControl($('frames'), (f) => connect(symbol, f))
+  const updatePoint = pointControl($('frames'), (f) =>
+    connect(symbol, f, socket?.readyState === WebSocket.CLOSED),
+  )
   function status(online) {
     $('state').className = online ? 'up' : 'down'
     $('state').textContent = online

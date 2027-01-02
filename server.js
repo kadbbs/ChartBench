@@ -38,10 +38,64 @@ for (const [path, file, type] of [
   files.set(path, { raw, gzip: gzipSync(raw), type })
 }
 
+function localManager(req) {
+  return (
+    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host) &&
+    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+  )
+}
+async function pointPanel(req, res) {
+  const reply = (status, data) => {
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    })
+    res.end(JSON.stringify(data))
+  }
+  const query = new URLSearchParams(req.url.split('?')[1])
+  const id = query.get('symbol'),
+    frame = query.get('frame')
+  const asset = publicAssets.get(id)
+  if (!asset?.channels.includes('trade'))
+    return reply(400, { error: '品种不支持点数图' })
+  const token = process.env.POINT_ADMIN_TOKEN
+  const access = token ? 'token' : localManager(req) ? 'local' : 'readonly'
+  const state = () => ({
+    ...pointStore.list(id),
+    access,
+    online: hubs.get(id).engine.isOnline(asset.feed),
+  })
+  if (req.method === 'GET') return reply(200, state())
+  if (req.method !== 'DELETE' || !points(frame) || !acceptsFrame(asset, frame))
+    return reply(400, { error: '点数无效' })
+  const origin = req.headers.origin
+  const sameOrigin =
+    origin === 'http://' + req.headers.host ||
+    origin === 'https://' + req.headers.host
+  if (
+    !sameOrigin ||
+    access === 'readonly' ||
+    (token && req.headers.authorization !== 'Bearer ' + token)
+  )
+    return reply(403, {
+      error: token
+        ? '管理口令不正确或请求来源无效'
+        : '请在服务器本机删除，或配置 POINT_ADMIN_TOKEN',
+    })
+  try {
+    if (!(await pointStore.remove(id, frame)))
+      return reply(409, { error: '点数图正在使用或已移除，请刷新列表' })
+    reply(200, state())
+  } catch (error) {
+    console.warn('Point delete', error.message)
+    reply(500, { error: '无法删除点数快照，请检查目录权限' })
+  }
+}
 const server = http.createServer((req, res) => {
   if (req.url.split('?')[0] !== '/plugin-host.html')
     res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'no-referrer')
+  if (req.url.startsWith('/points?')) return pointPanel(req, res)
   if (
     req.url === '/tq/login' ||
     req.url === '/tq/logout' ||

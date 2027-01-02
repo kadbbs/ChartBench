@@ -49,6 +49,7 @@ test('Web point candles keep accumulating without viewers and survive reconnect 
   assert.ok(first.store.ensure(id, 'P50'))
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send() {} })
   first.hub.join(ws, id, 'P50', { barsOnly: true })
+  assert.equal(await first.store.remove(id, 'P50'), false)
   first.trade(1, 1000)
   ws.emit('close')
   t.mock.timers.tick(3600000)
@@ -80,5 +81,25 @@ test('Web point candles keep accumulating without viewers and survive reconnect 
   assert.equal(bars.length, 600)
   assert.equal(bars.at(-2).volume, 2)
   assert.equal(bars.at(-1).open, 33550)
+  assert.deepEqual(next.store.list(id), {
+    used: 1,
+    limit: 1,
+    items: [{ frame: 'P50', count: 600, viewers: 0 }],
+  })
+  const saving = next.store.flush()
+  const deleting = next.store.remove(id, 'P50')
+  assert.equal(next.store.ensure(id, 'P50'), false)
+  await saving
+  assert.ok(await deleting)
+  assert.equal(next.engine.snapshot(id, 'P50').length, 0)
+  assert.deepEqual(next.controls.at(-1), ['ABC', 'trade', false])
+  assert.ok(next.store.ensure(id, 'P10'))
+  await next.store.flush()
   next.engine.dispose()
+  const restarted = await boot()
+  assert.deepEqual(
+    restarted.store.list(id).items.map((x) => x.frame),
+    ['P10'],
+  )
+  restarted.engine.dispose()
 })

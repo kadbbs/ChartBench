@@ -74,7 +74,7 @@ const pointBars = [...pointRows.values()]
 async function selectPoints(page) {
   await page.click('#pointFrame')
   await page.getByLabel('每根点数').fill('50')
-  await page.click('.pointSettings button[type=submit]')
+  await page.click('.pointSettings button[type=submit]:visible')
 }
 let pointClient
 let activeStudy

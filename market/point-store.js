@@ -1,4 +1,11 @@
-import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { acceptsFrame, points } from './frames.js'
 import { Series } from './indicators.js'
@@ -72,7 +79,7 @@ export class PointStore {
     const asset = engine?.instruments.get(id)
     if (!points(frame) || !acceptsFrame(asset, frame)) return false
     const file = this.file(id, frame)
-    if (this.entries.has(file)) return true
+    if (this.entries.has(file)) return !this.entries.get(file).deleting
     if (this.entries.size >= this.limit) return false
     engine.activate(asset.feed)
     const group = engine.group(id, frame)
@@ -90,10 +97,46 @@ export class PointStore {
     if (!saved) this.save(file, entry)
     return true
   }
+  list(id) {
+    const items = []
+    for (const { group, deleting } of this.entries.values()) {
+      if (group.id !== id || deleting) continue
+      items.push({
+        frame: group.frame,
+        count: group.series.rows.length,
+        viewers: group.refs,
+      })
+    }
+    items.sort((a, b) => points(a.frame) - points(b.frame))
+    return { items, used: this.entries.size, limit: this.limit }
+  }
+  async remove(id, frame) {
+    const file = this.file(id, frame)
+    const entry = this.entries.get(file)
+    if (!entry || entry.group.id !== id || entry.group.frame !== frame)
+      return false
+    const { group } = entry
+    if (entry.deleting || group.refs) return false
+    entry.deleting = true
+    try {
+      // Block new subscriptions and checkpoint writes until both files are gone.
+      await entry.pending
+      const path = join(this.dir, file)
+      await rm(path + '.tmp', { force: true })
+      await rm(path, { force: true })
+      group.dropTrades()
+      group.m.groups.delete(frame)
+      this.entries.delete(file)
+      return true
+    } finally {
+      if (this.entries.get(file) === entry) entry.deleting = false
+    }
+  }
   async save(file, entry) {
     // At most one outstanding write per group. A new trade replaces the tail
     // object even when it revises the same timestamp.
     if (entry.pending) await entry.pending
+    if (entry.deleting) return
     if (entry.pending) return entry.pending
     const { series, points } = entry.group
     const tail = series.rows.at(-1)
