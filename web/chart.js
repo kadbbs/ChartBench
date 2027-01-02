@@ -1,3 +1,4 @@
+import { pluginCharts } from './plugins.js'
 import { countdown } from './countdown.js'
 import { studies, profile } from '../market/studies.js'
 import { loadVisibility } from './indicators.js'
@@ -102,6 +103,9 @@ export function graph({
         .filter((k) => visible[k])
         .map((k) => [k, visible.config[k].params]),
     )
+  const plugins = pluginCharts(chart, el('plot'), () =>
+    [...rows.values()].slice(-600),
+  )
   let signature, activeAverages
   const panes = chart.panes(),
     extra = new Map()
@@ -109,7 +113,7 @@ export function graph({
   function ensure(k) {
     const [, , lines] = studies[k]
     if (series[lines[0]]) return
-    const index = sub.includes(k) ? panes.length : 0
+    const index = sub.includes(k) ? chart.panes().length : 0
     for (const key of lines) {
       group[key] = k
       const hist = key === 'volume' || key === 'macd'
@@ -185,6 +189,7 @@ export function graph({
         item.label.hidden = !visible[k]
       }
     }
+    plugins.configure(visible.plugins)
     activeAverages = Object.keys(series).filter(
       (k) => enabled(k) && !sub.includes(group[k]),
     )
@@ -293,11 +298,14 @@ export function graph({
   })
   function position() {
     el('draw').style.height = panes[0].getHeight() + 'px'
-    let y = panes[0].getHeight()
     for (const [k, { pane, label }] of extra) {
       if (!visible[k]) continue
+      let y = 0
+      for (const p of chart.panes()) {
+        if (p === pane) break
+        y += p.getHeight() + 1
+      }
       label.style.top = y + 6 + 'px'
-      y += pane.getHeight() + 1
     }
     paint()
   }
@@ -412,8 +420,9 @@ export function graph({
     else geometry?.()
     if (rows.size > 1200) {
       const keep = Array.from(rows.values()).slice(-600)
-      apply(keep, true)
+      return apply(keep, true)
     }
+    plugins.update(data, full)
     el('loading').hidden = true
   }
   const svg = el('draw'),
@@ -673,6 +682,7 @@ export function graph({
       select(0)
       head = hover = null
       rows.clear()
+      plugins.clear()
       for (const item of [candle, line, ...Object.values(series)]) {
         item.setData([])
         format(
@@ -700,6 +710,8 @@ export function graph({
       return mode
     },
     setVisibility,
+    retryPlugins: plugins.retry,
+    watchPlugin: plugins.watch,
     save() {
       const a = document.createElement('a')
       a.href = chart.takeScreenshot().toDataURL()

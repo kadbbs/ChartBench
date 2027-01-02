@@ -4,10 +4,11 @@
   "description": "Event-driven spot market terminal",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "build": "esbuild web/main.js --bundle --minify --outfile=dist/app.js --loader:.svg=dataurl",
+    "build": "node scripts/build-web.js",
     "start": "npm run build && node server.js",
     "bench": "node test/fanout.js",
     "browser": "node test/browser.js",
+    "plugins:test": "node test/plugin-browser.js",
     "tianqin": "npm run build && node test/tianqin.js",
     "desktop": "node desktop/build.js run",
     "desktop:build": "node desktop/build.js",

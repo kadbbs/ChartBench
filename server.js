@@ -21,6 +21,7 @@ for (const config of sources()) {
 const files = new Map()
 for (const [path, file, type] of [
   ['/', 'web/index.html', 'text/html'],
+  ['/plugin-host.html', 'dist/plugin-host.html', 'text/html'],
   ['/app.js', 'dist/app.js', 'text/javascript'],
   ['/style.css', 'web/style.css', 'text/css'],
 ]) {
@@ -29,7 +30,8 @@ for (const [path, file, type] of [
 }
 
 const server = http.createServer((req, res) => {
-  res.setHeader('X-Frame-Options', 'DENY')
+  if (req.url.split('?')[0] !== '/plugin-host.html')
+    res.setHeader('X-Frame-Options', 'DENY')
   res.setHeader('Referrer-Policy', 'no-referrer')
   if (
     req.url === '/tq/login' ||

@@ -126,3 +126,30 @@ npm start
 5. 密码经 POST 请求体和子进程标准输入交给 TqAuth，应用不将其写入配置、浏览器存储、命令行或日志。SDK 认证对象在会话内保留于进程内存。TqSdk 的 wait_update 阻塞等待事件，异步监听数据变化，行情变更通过管道推送给 Node 引擎。
 
 运行 npm run tianqin 可用 Playwright 和本地 SDK 替身验证登录失败、登录成功、跨浏览器隔离、切换行情源及退出。替身只在专用测试进程中载入，无需真实账号。真实账号的鉴权和行情权限需在实际网络下验证。
+
+## JavaScript 自定义指标（Web / 桌面）
+
+打开「技术指标」，切换到「自定义 JavaScript」，点击「＋ 新建」。修改代码、数值参数和输出样式，勾选启用，再点击「保存并应用」。支持主图叠加或独立副图，曲线或柱状图、颜色和线宽。每张图最多 4 个插件，每个插件最多 8 条输出。支持 JSON 导入导出，导入后默认禁用；指标随当前图表配置、指标模板和桌面工作空间保存在本机，不上传到服务端。不同浏览器或设备之间通过导出文件迁移。
+
+代码返回包含 `calculate` 函数的对象，例如：
+
+```js
+return {
+  calculate({ bar, history, state, params, ta }) {
+    state.average = ta.ema(bar.close, state.average, params.period ?? 20)
+    return { average: state.average }
+  }
+}
+```
+
+将输出样式改为只保留 `average`，展开「添加或修改参数名（JSON）」填入 `{"period":20}`。已有参数可直接在数值框调整，保存并应用后代码区下方显示最新值或运行错误。输出值必须为有限数值或 `null`（预热期间留空）。`bar` 只包含 UTC 秒时间和 OHLCV；`history` 最多 600 根，包含当前 K 线。支持普通 JavaScript 函数、嵌套、循环和递归。代码编辑区支持 Tab 缩进和 Ctrl/Command+Enter 应用，当前不包含智能补全或断点调试。
+
+- `state` 保存跨 K 线递推状态。同根修订从上一根已收盘状态恢复，不会重复累积；收到新历史快照时从头计算。状态须可结构化克隆、可 JSON 序列化且不超过 64 KiB。不要在模块闭包变量中累积递推值。
+- `ta.sma(values, n)`：简单平均，不足周期返回 `null`。
+- `ta.ema(value, previous, n)`：单步 EMA，初始值使用当前值。
+- `ta.ref(values, n = 1)`：读取前 n 根值，不足返回 `null`。均线周期限制 1–600。
+- JavaScript 插件在客户端的沙箱 iframe 内创建独立 Worker。宿主页禁止网络连接，插件不会获得账户、交易 IPC 或 Node API。每批计算超时会终止，错误显示在图表顶部。它不提供硬性内存配额，因此仍应只运行可信来源的代码。
+- 历史初始化逐根计算；实时消息按时间合并，增量提交到 Worker。脚本自行扫描 `history` 或执行复杂递归时仍需自行控制复杂度。不同图表使用独立运行实例，未实现跨图插件计算共享。
+- 这是 JavaScript 插件协议，不兼容 Pine Script。首版支持数值曲线和柱状图，尚无插件绘图对象、自定义信号标记或跨品种、跨周期取数。
+
+新增回归测试：`node --test test/plugin-runtime.test.js`；安装 Chromium 后运行 `node test/plugin-browser.js` 可在本地模拟行情下验证编辑器、绘图、超时恢复和保存，不连接交易所。可用 `CHROMIUM_PATH` 指定已有 Chromium。

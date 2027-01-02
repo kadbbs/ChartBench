@@ -1,3 +1,5 @@
+import { normalizePlugins } from './plugins.js'
+import { pluginEditor } from './plugin-editor.js'
 import { studies, settingsFor } from '../market/studies.js'
 const storageKey = 'chart.visibility.v1'
 const library = 'pulse.templates.v1'
@@ -10,7 +12,11 @@ function read(key) {
 }
 export function loadVisibility(key = storageKey, saved = read(key)) {
   const config = {}
-  const result = { config, grid: saved?.grid !== false }
+  const result = {
+    config,
+    grid: saved?.grid !== false,
+    plugins: normalizePlugins(saved?.plugins),
+  }
   for (const k of Object.keys(studies)) {
     result[k] =
       typeof saved?.[k] === 'boolean'
@@ -73,12 +79,13 @@ export function indicatorPanel(container, chart, settings = false) {
       )
     } catch {
       notice.textContent = '本机设置保存失败'
+      return false
     }
   }
   all.onclick = () => {
     const show = !keys.some((k) => chart.visible[k])
     update(Object.fromEntries(keys.map((k) => [k, show])))
-    for (const input of root.querySelectorAll('input[type=checkbox]'))
+    for (const input of root.querySelectorAll('.studyRow input[type=checkbox]'))
       input.checked = chart.visible[input.name]
   }
   sync()
@@ -193,5 +200,23 @@ export function indicatorPanel(container, chart, settings = false) {
       }
     }
   }
+  const tabs = document.createElement('div')
+  tabs.className = 'pluginTabs'
+  for (const [label, custom] of [
+    ['内置指标', false],
+    ['自定义 JavaScript', true],
+  ]) {
+    const button = document.createElement('button')
+    button.textContent = label
+    button.type = 'button'
+    button.onclick = () => {
+      root.classList.toggle('customMode', custom)
+      for (const b of tabs.children) b.classList.toggle('active', b === button)
+    }
+    if (!custom) button.classList.add('active')
+    tabs.append(button)
+  }
+  root.prepend(tabs)
+  pluginEditor(root, chart, update)
   node(root, 'small', 'VWAP 使用滚动周期 · 参数和样式仅应用于当前图表')
 }

@@ -859,10 +859,229 @@ dialog:has(.studyPanel) {
   pointer-events: none;
   background: #243248;
   color: #d9e6fb;
-  font: 600 11px/18px ui-monospace, monospace;
+  font:
+    600 11px/18px ui-monospace,
+    monospace;
   text-align: center;
 }
 .barCountdown.urgent {
   background: #ffbf55;
   color: #211a0d;
+}
+
+.pluginEditor {
+  border-top: 1px solid #334155;
+  margin-top: 20px;
+  padding-top: 12px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.pluginEditor h3 {
+  margin: 0;
+  color: #e2e8f0;
+}
+.pluginEditor p {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.pluginToolbar,
+.pluginPlots > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.pluginToolbar select {
+  flex: 1;
+  min-width: 120px;
+}
+.pluginEditor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  background: #0b1120;
+  color: #cbd5e1;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 12px;
+  font:
+    13px/1.6 ui-monospace,
+    monospace;
+  resize: vertical;
+  tab-size: 2;
+}
+.pluginEditor .pluginCode {
+  min-height: 280px;
+  white-space: pre;
+  overflow: auto;
+}
+.pluginEditor textarea:focus {
+  outline: 1px solid #60a5fa;
+}
+.pluginPlots {
+  display: grid;
+  gap: 8px;
+}
+.pluginPlots input:not([type='color']) {
+  width: 110px;
+}
+.pluginPlots input[type='color'] {
+  width: 36px;
+  height: 30px;
+  padding: 2px;
+}
+.pluginEditor .pluginApply {
+  background: #2563eb;
+  color: white;
+  padding: 10px 16px;
+  border-radius: 6px;
+}
+.pluginEditor pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.pluginStatus {
+  position: absolute;
+  top: 54px;
+  left: 12px;
+  right: 80px;
+  z-index: 8;
+  pointer-events: none;
+  font-size: 12px;
+  color: #fbbf24;
+  background: #10141ce8;
+  max-height: 60px;
+  overflow: hidden;
+}
+.pluginStatus:empty {
+  display: none;
+}
+
+.pluginTabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid #334155;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+}
+.pluginTabs button {
+  padding: 8px 14px;
+  border-radius: 6px;
+}
+.pluginTabs .active {
+  background: #243b60;
+  color: #93c5fd;
+}
+.studyPanel:not(.customMode) > .pluginEditor {
+  display: none;
+}
+.studyPanel.customMode > :not(.pluginTabs):not(.pluginEditor) {
+  display: none;
+}
+dialog:has(.studyPanel.customMode) {
+  width: min(980px, 96vw);
+}
+.customMode .pluginEditor {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.pluginWorkspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 18px;
+}
+.pluginWorkspace > div {
+  min-width: 0;
+}
+.pluginWorkspace label {
+  display: block;
+  font-size: 12px;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+.pluginWorkspace .pluginCode {
+  min-height: 430px;
+  margin-top: 8px;
+}
+.pluginSettings {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #263449;
+  border-radius: 8px;
+  background: #101725;
+}
+.pluginSettings .pluginPlots > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 32px;
+}
+.pluginSettings .pluginPlots input:not([type='color']) {
+  width: 100%;
+  min-width: 0;
+}
+.pluginSettings textarea {
+  min-height: 100px;
+}
+@media (max-width: 720px) {
+  .pluginWorkspace {
+    grid-template-columns: 1fr;
+  }
+  .pluginWorkspace .pluginCode {
+    min-height: 280px;
+  }
+}
+.pluginWorkspace label {
+  height: auto;
+  margin: 0;
+  line-height: 1.5;
+}
+.pluginSettings .pluginPlots > div {
+  grid-template-columns: minmax(60px, 1fr) 58px 30px 46px 20px;
+  gap: 5px;
+}
+.pluginSettings .pluginPlots input[type='color'] {
+  width: 30px;
+}
+.pluginSettings .pluginPlots select {
+  min-width: 0;
+  width: 100%;
+}
+.pluginSettings .pluginPlots button {
+  padding: 0;
+}
+
+.pluginParams {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.pluginParams:empty {
+  display: none;
+}
+.pluginParams label {
+  overflow-wrap: anywhere;
+}
+.pluginParams input {
+  width: 100%;
+  margin-top: 4px;
+}
+.pluginSettings summary,
+.pluginEditor summary {
+  font-size: 12px;
+  color: #90baff;
+  cursor: pointer;
+}
+.pluginPreview {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #98c6ff;
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  margin-top: 6px;
 }

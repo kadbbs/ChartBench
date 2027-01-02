@@ -1,3 +1,4 @@
+import { buildPluginHost } from '../scripts/build-plugin-host.js'
 import { build } from 'esbuild'
 import { mkdir, copyFile, writeFile, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -9,6 +10,7 @@ await mkdir(dir, { recursive: true })
 const require = createRequire(import.meta.url)
 const version = require('../package.json').version
 await Promise.all([
+  buildPluginHost(dir),
   build({
     entryPoints: ['desktop/main.js'],
     platform: 'node',
